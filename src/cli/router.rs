@@ -1,0 +1,70 @@
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+
+use crate::cli::doctor::{self, DoctorArgs};
+use crate::cli::image::{self, ImageArgs};
+use crate::cli::policy::{self, PolicyArgs};
+use crate::cli::run::{self, RunArgs};
+
+#[derive(Parser)]
+#[command(name = "sour", version, about)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Run a command in a throwaway VM behind the network policy.
+    Run(RunArgs),
+    /// Check that the host prerequisites are installed.
+    Doctor(DoctorArgs),
+    /// Manage the golden VM image.
+    Image(ImageArgs),
+    /// Work with network policy files.
+    Policy(PolicyArgs),
+}
+
+/// Parses command-line arguments and runs the requested command.
+pub fn run() -> ExitCode {
+    route(Cli::parse())
+}
+
+fn route(cli: Cli) -> ExitCode {
+    match cli.command {
+        Command::Run(args) => run::run(args),
+        Command::Doctor(args) => doctor::run(args),
+        Command::Image(args) => image::run(args),
+        Command::Policy(args) => policy::run(args),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use super::*;
+
+    #[test]
+    fn command_definition_is_valid() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn stub_subcommands_parse() {
+        for args in [
+            &["sour", "run"][..],
+            &["sour", "doctor"],
+            &["sour", "image", "build"],
+            &["sour", "policy", "check"],
+        ] {
+            assert!(Cli::try_parse_from(args).is_ok(), "{args:?} should parse");
+        }
+    }
+
+    #[test]
+    fn unknown_subcommand_is_rejected() {
+        assert!(Cli::try_parse_from(["sour", "bogus"]).is_err());
+    }
+}

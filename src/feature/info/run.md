@@ -12,6 +12,8 @@ not created until the proxy has loaded the policy.
 | `--headless` | off | Run without a window. |
 | `--keep-vm` | off | Stop the VM but do not delete it, for debugging. |
 | `--remove-leftovers` | off | First delete VMs that crashed runs left behind. Without it they are only listed. |
+| `--save` | off | Replace the image the run started from with this VM (below). |
+| `--save-as <name>` | none | Write this VM to a new image (below). |
 
 ## For a person
 
@@ -72,6 +74,26 @@ The shutdown command itself may report `Transport became inactive` as the guest 
 `kill -TERM "$pid"` also cleans up, but `sour` exits 1. Wait for it to finish. **Do not use
 `kill -9`**: the VM and proxy stop with `sour`, but the VM's disk is left on the Mac until a run with
 `--remove-leftovers`.
+
+## Saving the VM
+
+Without `--save` or `--save-as` nothing in the VM survives the run. Ask the user before using either:
+**everything from the run is kept**, including logins and malicious files, for every later run of
+that image, whatever its policy.
+
+```sh
+sour run --policy policy.toml --headless --save-as sour-dev 2>sour.err &
+```
+
+Only a shutdown from inside the guest saves: `tart exec "$vm" sudo -n /sbin/shutdown -h now`. Then
+`sour: saved the VM to the image <name>` is printed. Ctrl-C, a signal, `tart stop`, closing the
+window or a failure leave the images unchanged and `sour` exits 1.
+
+- `--save-as` needs a name no image has: letters, digits, `.`, `_` and `-`.
+- `--save` replaces the image. Neither flag goes with `--keep-vm`.
+- Injected secrets stay on the host. `[env]` values are held in memory in the guest, not saved, and
+  so are gone if you restart the guest during such a run.
+- `cannot save the VM`: the VM was kept under the name in the message. Rename it to keep it.
 
 ## Afterwards
 

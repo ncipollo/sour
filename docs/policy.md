@@ -237,6 +237,8 @@ GITHUB_TOKEN = "placeholder"
   be replaced.
 - They are set once the VM answers, before `sour: VM ready`, in shells started from then on. A
   program started without a shell does not get them.
+- In a run that [saves the VM](../README.md#saving-a-vm) they are held in memory rather than written
+  to the image, so they are gone if the guest restarts.
 - If they cannot be set, the run stops. They need the Tart guest agent: without it they are not set,
   and `VM ready` is never printed.
 

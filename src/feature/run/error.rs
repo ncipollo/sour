@@ -35,6 +35,16 @@ pub enum RunError {
     /// A volume did not show up in the guest.
     VolumeMount(String),
     Interrupted,
+    /// A name that no new image can have.
+    ImageName(String),
+    ImageExists(String),
+    /// A run to be saved ended without the guest shutting down.
+    NotShutDown,
+    /// The VM could not be turned into an image, and was kept.
+    NotSaved {
+        name: String,
+        reason: String,
+    },
     /// Teardown could not remove the VM.
     Leftover {
         name: String,
@@ -84,6 +94,28 @@ impl RunError {
             Self::Leftover { name, reason } => write!(
                 f,
                 "the VM {name} may remain ({reason}); delete it with `tart delete {name}`"
+            ),
+            other => other.describe_save(f),
+        }
+    }
+
+    /// The message for a failure to save the VM.
+    fn describe_save(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ImageName(name) => write!(f, "unusable image name: {name:?}"),
+            Self::ImageExists(name) => write!(
+                f,
+                "the image {name} already exists; --save-as only writes a new one"
+            ),
+            Self::NotShutDown => write!(
+                f,
+                "nothing was saved: the VM was stopped from outside; shut it down from inside to \
+                 save it"
+            ),
+            Self::NotSaved { name, reason } => write!(
+                f,
+                "cannot save the VM ({reason}); it is kept as {name}, so rename it with `tart \
+                 rename {name} <image>` or delete it"
             ),
             // The wrapped errors, which `fmt` handles.
             other => write!(f, "{other:?}"),

@@ -96,7 +96,8 @@ An unknown topic exits with status 2.
 
 ### `sour run --policy <file>`
 
-Runs a throwaway VM until it shuts down, something fails, or you interrupt it.
+Runs a throwaway VM until it shuts down, something fails, or you interrupt it. It is deleted
+afterwards unless you [save it](#saving-a-vm).
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -106,6 +107,8 @@ Runs a throwaway VM until it shuts down, something fails, or you interrupt it.
 | `--headless` | off | Run without a window. Use `tart exec <vm> ...` to work in it. |
 | `--keep-vm` | off | Stop the VM but do not delete it, for debugging. |
 | `--remove-leftovers` | off | First delete VMs that crashed runs left behind. Without it they are only listed. |
+| `--save` | off | [Save the VM](#saving-a-vm) over the image the run started from. |
+| `--save-as <name>` | none | [Save the VM](#saving-a-vm) to a new image. |
 
 `sour run` prints these two lines on stderr, so that scripts know which VM to use with
 `tart exec` and when:
@@ -121,6 +124,24 @@ never prints it.
 The VM is not created until the proxy has loaded the policy. If the proxy or the virtual network
 fails, the VM is stopped. Exit status is 0 when the VM shut down cleanly, 1 for any failure,
 including an interrupt, and 2 for bad arguments.
+
+#### Saving a VM
+
+A run is disposable unless you ask otherwise:
+
+```sh
+sour run --policy policy.toml --save              # replace the image the run started from
+sour run --policy policy.toml --save-as sour-dev  # write a new image
+```
+
+The VM is saved only when it is **shut down from inside**, for example with Apple menu > Shut Down.
+Ctrl-C, closing the VM window, a failure and `tart stop` all leave the images unchanged, and `sour`
+exits 1. `--save-as` refuses a name that exists, and neither flag goes with `--keep-vm`.
+
+**Everything from the run is kept**, including logins, tokens you typed and malicious files, and it
+is there in every later run of that image, whatever that run's policy. Injected secrets stay on your
+Mac, and the policy's `[env]` values are held in memory rather than saved. If two runs save to the
+same image, the last one to finish wins.
 
 ### `sour volume`
 

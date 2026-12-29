@@ -9,7 +9,7 @@ const ID_LENGTH: usize = 8;
 
 /// A VM or image name that `tart` cannot mistake for an option.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VmName(String);
+pub struct VmName(pub(super) String);
 
 impl VmName {
     pub fn new(name: impl Into<String>) -> Result<Self, InvalidVmName> {

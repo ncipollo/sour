@@ -42,6 +42,17 @@ From then on `TART_HOME` is `<directory>/tart` for everything `sour` starts, and
 `<directory>/volumes`. A `.sour-storage` file marks the directory, so that an empty folder left at a
 drive's mount point is not mistaken for it. Use an APFS drive: Tart clones images with APFS.
 
+## Saving a run to an image
+
+`sour run --save` and `--save-as` turn the run's stopped VM into an image with `tart rename`. A
+replaced image is renamed to `<name>-replaced` first and deleted once the VM has its name.
+
+`tart run` exits 0 both when the guest shuts down and when the host stops the VM, so `sour` saves
+only if `tart.log` says `guest has stopped the virtual machine`.
+
+For a run that saves, the policy's `[env]` values are written to a `tmpfs` at
+`/private/var/run/sour`. `/etc/sour/env.sh` gets one line that reads that file if it is there.
+
 ## Replacing an image
 
 An existing image of the same name is replaced only after you confirm, or with

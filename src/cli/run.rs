@@ -5,7 +5,7 @@ use clap::Args;
 
 use crate::cli::report;
 use crate::feature::doctor::DEFAULT_IMAGE;
-use crate::feature::run::{self, RunRequest};
+use crate::feature::run::{self, RunRequest, SaveRequest};
 use crate::feature::volume::VolumeMount;
 
 #[derive(Args)]
@@ -29,9 +29,16 @@ pub struct RunArgs {
     /// Delete VMs left over from crashed runs before starting.
     #[arg(long)]
     remove_leftovers: bool,
+    /// Replace the image the run started from with the VM, once it is shut down from inside.
+    #[arg(long, conflicts_with_all = ["save_as", "keep_vm"])]
+    save: bool,
+    /// Like --save, but write a new image of this name.
+    #[arg(long, value_name = "NAME", conflicts_with = "keep_vm")]
+    save_as: Option<String>,
 }
 
 pub fn run(args: RunArgs) -> ExitCode {
+    let save = args.save.then_some(SaveRequest::Source);
     report(run::run(&RunRequest {
         policy: args.policy,
         image: args.image,
@@ -39,5 +46,6 @@ pub fn run(args: RunArgs) -> ExitCode {
         headless: args.headless,
         keep_vm: args.keep_vm,
         remove_leftovers: args.remove_leftovers,
+        save: args.save_as.map(SaveRequest::New).or(save),
     }))
 }

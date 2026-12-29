@@ -19,6 +19,7 @@ use crate::feature::run::guest_env;
 use crate::feature::run::guest_volumes;
 use crate::feature::run::machine::{Machine, Network, Vm};
 use crate::feature::run::plan::Plan;
+use crate::feature::run::save;
 use crate::feature::vm::{Disk, RunOptions, Vms};
 
 /// How long `tart run` gets to end after its VM was stopped.
@@ -138,6 +139,30 @@ impl<'a, H: ProxyHandle, N: Network, V: Vm> Session<'a, H, N, V> {
         self.plan.run_dir.join("tart.log")
     }
 
+    /// Keeps the VM as an image, if the run asked for that. Only for a run that ended well.
+    pub(super) fn save(&mut self) -> Result<(), RunError> {
+        let Some(save) = &self.plan.save else {
+            return Ok(());
+        };
+        if !save::guest_shut_down(&self.tart_log()) {
+            return Err(RunError::NotShutDown);
+        }
+        let stored = save.store(&self.vms, &self.plan.vm, &self.plan.data_dir);
+        // Saved, the VM is now the image. Unsaved, it is the only copy of what the run did.
+        self.cloned = false;
+        let name = self.plan.vm.name().as_str();
+        let replaced = stored.map_err(|error| RunError::NotSaved {
+            name: name.to_owned(),
+            reason: error.to_string(),
+        })?;
+        (self.notify)(&format!("saved the VM to the image {}", save.image()));
+        if let Some(old) = replaced {
+            let old = old.as_str();
+            (self.notify)(&format!("remove the old image with `tart delete {old}`"));
+        }
+        Ok(())
+    }
+
     /// Stops the VM, deletes it, stops the proxy and says where the log is.
     pub(super) async fn teardown<M>(mut self, machine: &M) -> Result<(), RunError>
     where
@@ -223,7 +248,9 @@ async fn set_up_guest<M: Machine>(
         return RunError::VolumeMount(reason);
     }
     if !plan.env.is_empty()
-        && let Err(reason) = machine.apply(name, &guest_env::script(&plan.env)).await
+        && let Err(reason) = machine
+            .apply(name, &guest_env::script(&plan.env, plan.save.is_some()))
+            .await
     {
         return RunError::GuestEnv(reason);
     }

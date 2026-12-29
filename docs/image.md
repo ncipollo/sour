@@ -35,6 +35,13 @@ sour doctor --image sour-golden-tahoe-base
 sour run --image sour-golden-tahoe-base --policy policy.toml
 ```
 
+## Storing images elsewhere
+
+`sour storage set <directory>` saves a location in `~/Library/Application Support/sour/config.toml`.
+From then on `TART_HOME` is `<directory>/tart` for everything `sour` starts, and volumes are in
+`<directory>/volumes`. A `.sour-storage` file marks the directory, so that an empty folder left at a
+drive's mount point is not mistaken for it. Use an APFS drive: Tart clones images with APFS.
+
 ## Replacing an image
 
 An existing image of the same name is replaced only after you confirm, or with

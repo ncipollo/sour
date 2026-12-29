@@ -29,7 +29,10 @@ esac"#
     let kilobytes = free_gb * 1024 * 1024;
     let df = format!("echo header; echo disk 0 0 {kilobytes} 0% /");
     stub(dir.path(), "df", &df);
-    stub(dir.path(), "sour", "echo reached-ensure-ca >&2; exit 1");
+    let sour = r#"[ "$1" != storage ] || exit 0
+echo reached-ensure-ca >&2
+exit 1"#;
+    stub(dir.path(), "sour", sour);
     let path = env::var("PATH").unwrap();
     Command::new("bash")
         .args(["-c", SCRIPT, "build-image.sh"])

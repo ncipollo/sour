@@ -93,6 +93,13 @@ vm_exists() {
     tart list --source local --quiet | grep -qxF -- "$1"
 }
 
+# The saved storage location, which `sour storage set` chooses, takes the place of TART_HOME.
+use_storage_location() {
+    local home
+    home=$("$SOUR" storage tart-home) || die "cannot use the storage location"
+    [ -z "$home" ] || export TART_HOME="$home"
+}
+
 free_space_gb() {
     local directory=${TART_HOME:-$HOME/.tart}
     [ -d "$directory" ] || directory=$HOME
@@ -245,6 +252,7 @@ install_image() {
 
 main() {
     parse_arguments "$@"
+    use_storage_location
     source_image=$UPSTREAM-$os-$flavor:latest
     check_space
     confirm_replace

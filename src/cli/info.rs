@@ -73,7 +73,7 @@ mod tests {
         match path {
             "run" => Some("run"),
             "setup" | "doctor" => Some("setup"),
-            "image build" => Some("image"),
+            "image build" | "storage set" | "storage show" | "storage reset" => Some("image"),
             "policy check" => Some("policy"),
             "volume create" | "volume list" | "volume delete" => Some("volume"),
             "info" => Some("general"),

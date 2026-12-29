@@ -41,6 +41,21 @@ An already downloaded upstream image needs only 10 GB free. No window opens.
 Success ends with `Built <name>.` and the path of the password file. Check with `sour doctor`. For an
 image other than `sour-golden-base`, pass `--image <name>` to `sour doctor` and `sour run`.
 
+## Storing images elsewhere
+
+```sh
+sour storage set /Volumes/Drive/sour   # images, VMs and volumes go here from now on
+sour storage show
+sour storage reset                     # back to the default locations
+```
+
+Ask the user before changing it. The directory is created if its parent exists. Nothing is moved:
+build the image again after `set`. A saved location overrides `TART_HOME`. The CA, image passwords
+and run logs stay on the Mac, so the drive does not work on another Mac.
+
+`the storage location <path> is not available` means the drive is not connected. Ask the user to
+connect it; `sour` never falls back to the default by itself.
+
 ## What changes in the guest
 
 - The user is `admin`. It gets a random password, stored on the host in
@@ -55,6 +70,6 @@ The VM has no network access while it is provisioned.
 
 - `<name>-building exists`: another build is running, or one was killed. If none is running, remove
   it with `tart delete <name>-building`.
-- `not enough disk space`: free space, or set `TART_HOME` to a larger volume.
+- `not enough disk space`: free space, or keep the images on a larger drive (below).
 - Rebuild after deleting `~/Library/Application Support/sour`, which makes a new CA. For a newer
   upstream image, `tart pull ghcr.io/cirruslabs/macos-<os>-<flavor>:latest` first.

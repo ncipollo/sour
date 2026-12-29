@@ -8,6 +8,7 @@ pub mod policy;
 pub mod router;
 pub mod run;
 pub mod setup;
+pub mod storage;
 pub mod volume;
 
 use std::fmt::Display;

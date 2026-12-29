@@ -6,6 +6,8 @@ How `sour` keeps data between runs. The commands are documented by `sour info vo
 
 ## Design
 
+With a location saved by `sour storage set`, the images are in its `volumes/` directory instead.
+
 Each volume is an ASIF image with one APFS volume, made by `diskutil image create blank`, and
 attached with `tart run --disk`. Creating one needs no root.
 

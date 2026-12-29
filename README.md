@@ -1,24 +1,192 @@
 # sour
 
-Secure, disposable macOS VMs with a security policy over network access.
+`sour` runs a disposable macOS VM whose only way out to the network is a proxy on your Mac that
+enforces a deny-by-default list of destinations. Each run clones a fresh VM from a local golden
+image, logs every request, and deletes the VM afterwards.
 
-> **Status: early work.** Nothing here is usable yet. The plan is tracked in the
-> [issues](https://github.com/ncipollo/sour/issues).
+```
+┌──────────── macOS VM ─┐       ┌───────────── your Mac ────────────────┐
+│ apps, shells, agents  │──────►│ sour's virtual network ──► mitmproxy  │──► allowed
+│ (untrusted)           │ frames│ (ARP, DHCP, TCP relay)     (policy)   │    destinations
+└───────────────────────┘       └───────────────────────────────────────┘
+```
 
-## The idea
+It narrows what code in the VM can reach. It is not a guarantee against every way of getting data
+out: read [what is enforced](#how-it-works-and-what-it-protects-against) and the
+[known limits](#known-limits) first.
 
-`sour` will be a small CLI that runs a throwaway macOS VM whose only way out to the
-network is a policy-enforcing proxy on the host:
+## Prerequisites
 
-- Each run clones a fresh VM from a local golden image and deletes it afterwards.
-- All guest egress is blocked except to a proxy running on the host. `sour` is the VM's whole
-  network, so this needs no root (see [docs/lockdown.md](docs/lockdown.md)).
-- The proxy applies a deny-by-default domain allowlist and writes a JSON log of every request.
+- A Mac with Apple silicon.
+- [Tart](https://github.com/openai/tart) 2.41.0 or later, installed by you with its
+  [own instructions](https://tart.run/quick-start/).
+- [mitmproxy](https://github.com/mitmproxy/mitmproxy) 12.0.0 or later, installed by you with its
+  [own instructions](https://docs.mitmproxy.org/stable/overview-installation/).
+- Disk space for the golden image: the download is about 34 GB for `base` and 70 GB for `xcode`.
 
-## Prerequisites and licensing
+No root, `sudo` rule or firewall change is needed.
 
-`sour` is MIT licensed (see [LICENSE](LICENSE)).
+## Install
 
-It drives [Tart](https://github.com/openai/tart) and
-[mitmproxy](https://github.com/mitmproxy/mitmproxy) as tools you install yourself. None of
-their code or binaries are included here. Tart is separately licensed under FSL-1.1-ALv2.
+With a [Rust toolchain](https://rustup.rs):
+
+```sh
+cargo install --git https://github.com/ncipollo/sour
+```
+
+## Quick start
+
+```sh
+sour doctor                       # check the prerequisites
+sour image build                  # build the golden image, once
+
+cat > policy.toml <<'POLICY'
+version = 1
+
+[[allow]]
+host = "github.com"
+
+[[allow]]
+host = "*.githubusercontent.com"
+POLICY
+
+sour run --policy policy.toml
+```
+
+A VM window opens. Use it as you like, then shut it down from inside or press Ctrl-C in the
+terminal. The VM is deleted and the path of the log is printed.
+
+## Usage
+
+### `sour run --policy <file>`
+
+Runs a throwaway VM until it shuts down, something fails, or you interrupt it.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--policy <file>` | required | The [network policy](docs/policy.md). |
+| `--image <name>` | `sour-golden-base` | The golden image to clone. |
+| `--headless` | off | Run without a window. Use `tart exec <vm> ...` to work in it. |
+| `--keep-vm` | off | Stop the VM but do not delete it, for debugging. |
+| `--remove-leftovers` | off | First delete VMs that crashed runs left behind. Without it they are only listed. |
+
+The VM is not created until the proxy has loaded the policy. If the proxy or the virtual network
+fails, the VM is stopped. Exit status is 0 when the VM shut down cleanly, 1 for any failure,
+including an interrupt, and 2 for bad arguments.
+
+### `sour image build`
+
+Builds the golden image. It asks before replacing one. See [docs/image.md](docs/image.md) for what
+it changes and where the new account password is stored. **Never publish the image**: the macOS
+license does not allow redistributing it.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--flavor <base\|xcode>` | `base` | The upstream image to start from. |
+| `--name <name>` | `sour-golden-<flavor>` | Name of the local image. |
+| `--yes` | off | Replace an existing image without asking. |
+
+Exit status is 0 on success, 1 on failure and 2 for bad arguments.
+
+### `sour doctor`
+
+Checks the host, Tart, mitmproxy, the golden image, the proxy CA and the number of running VMs.
+Exit status is 1 if a required check fails.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--image <name>` | `sour-golden-base` | The golden image to look for. |
+
+### `sour policy check <file>`
+
+Validates a policy file.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--host <host[:port]>` | none | Also print `allow` or `deny` for this destination (port 443 if not given). |
+
+Exit status is 0 when the file is valid, whatever the answer, and 1 otherwise.
+
+## Policy
+
+Everything not listed is denied. Ports default to 443.
+
+```toml
+version = 1
+
+[[allow]]
+host = "example.com"
+ports = [80, 443]
+
+[[allow]]
+host = "*.example.org"   # subdomains only, not example.org itself
+```
+
+The full format and matching rules are in [docs/policy.md](docs/policy.md).
+
+## Logs
+
+Each run has a folder in `~/Library/Application Support/sour/runs/`, named by its start time (UTC)
+and run id. It stays after the VM is deleted, and nothing deletes it automatically.
+
+`requests.jsonl` holds one JSON object per line:
+
+```json
+{"ts": "2026-12-29T15:34:47.734+00:00", "event": "deny", "method": "CONNECT", "scheme": null, "host": "init.push.apple.com", "port": 443, "path": "", "status": 403, "reason": "not in policy"}
+```
+
+| `event` | Meaning |
+|---|---|
+| `ready` | The proxy loaded the policy. |
+| `allow` | A request was let through. |
+| `deny` | A request or connection was refused. |
+| `tls_failed` | A client would not accept the proxy's certificate. |
+| `blocked_protocol` | Traffic that is not HTTP was refused. |
+| `error` | The policy addon failed; whatever it was handling was blocked. |
+
+Bodies, headers and query strings are not logged. Hostnames and paths are. See
+[docs/log.md](docs/log.md). `mitmdump.log` and `tart.log` in the same folder hold those programs'
+output.
+
+## How it works and what it protects against
+
+`tart run --net-fd` connects the VM's network card to `sour`, which is then the whole of the VM's
+network. It answers ARP and DHCP and relays TCP from one address to mitmproxy on loopback. There is
+no NAT, routing or DNS server. [docs/lockdown.md](docs/lockdown.md) lists what was tried against it
+and what was blocked.
+
+**Trusted:** your Mac, `sour`, Tart, mitmproxy and your policy.
+
+**Not trusted:** everything in the guest, including anyone with administrator rights there.
+Changing the guest's proxy settings removes its access rather than widening it.
+
+**Enforced:**
+
+- The guest reaches nothing on the internet, the local network or your Mac except through the proxy.
+- The proxy lets through HTTP and HTTPS to destinations in the policy, and refuses names that lead
+  to loopback, link-local or private addresses unless the address is listed too.
+- Without a healthy proxy the guest has no network, and the VM is stopped.
+- No host directories, clipboard or audio are shared with the VM.
+
+## Known limits
+
+- Apps that pin certificates or ignore the system proxy do not work. They fail closed rather than
+  get around the proxy. This includes some Apple services.
+- Only HTTP and HTTPS work: no SSH, raw TCP, UDP or DNS.
+- Command-line tools get the proxy from environment variables set for shells. A program started
+  without a shell may not see them, and then has no network.
+- Rules apply to the whole VM, not to individual programs in it.
+- Apple allows at most two running macOS VMs per Mac.
+- The proxy is the one path to your Mac. `sour` also parses untrusted network frames from the
+  guest, which makes that code security-critical.
+- **Allowed domains are a data path.** Anything the guest can read can be sent to a domain you
+  allowed. Allow as little as you can.
+- The proxy does not recognize your Mac's own public addresses, if it has any.
+- Other programs running on your Mac can connect to the proxy while a run is active.
+- Golden images are built locally and must not be redistributed.
+
+## License
+
+`sour` is MIT licensed (see [LICENSE](LICENSE)). Tart is separately licensed under
+FSL-1.1-ALv2 and mitmproxy under MIT. You install them yourself; none of their code or binaries
+are included here.

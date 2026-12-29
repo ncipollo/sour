@@ -12,6 +12,8 @@ mod signals;
 #[cfg(test)]
 mod tests;
 
+use std::env;
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 use tokio::runtime::Runtime;
@@ -21,6 +23,7 @@ use crate::feature::data_dir::data_dir;
 use crate::feature::doctor::Platform;
 use crate::feature::proxy::Proxy;
 use crate::feature::proxy::mitmdump::Mitmdump;
+use crate::feature::secrets::Variables;
 
 pub use error::RunError;
 use machine::{Machine, SystemMachine};
@@ -47,6 +50,8 @@ struct Env<'a, P, M> {
     machine: M,
     platform: Platform,
     data_dir: Option<PathBuf>,
+    /// The host's environment, where secrets can come from.
+    variables: &'a Variables<'a>,
 }
 
 /// Runs a VM until it shuts down, something fails, or `sour` is told to stop.
@@ -61,9 +66,14 @@ pub fn run(request: &RunRequest) -> Result<(), RunError> {
             machine: SystemMachine,
             platform: Platform::current(),
             data_dir: data_dir(),
+            variables: &host_variable,
         };
         execute(&env, request, signals).await
     })
+}
+
+fn host_variable(name: &str) -> Option<OsString> {
+    env::var_os(name)
 }
 
 async fn execute<P: Proxy, M: Machine>(
@@ -71,7 +81,12 @@ async fn execute<P: Proxy, M: Machine>(
     request: &RunRequest,
     mut signals: Signals,
 ) -> Result<(), RunError> {
-    let plan = Plan::prepare(env.runner, &env.platform, env.data_dir.clone(), request)?;
+    // Preparing runs the policy's secret commands, which can hang.
+    let plan = tokio::select! {
+        biased;
+        () = signals.received() => Err(RunError::Interrupted),
+        plan = Plan::prepare(env, request) => plan,
+    }?;
     let mut session = Session::new(env.runner, &plan);
     // Losing this race drops the launch where it stands; what it created stays in the session.
     let outcome = tokio::select! {

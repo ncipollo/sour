@@ -8,4 +8,5 @@ pub mod network;
 pub mod policy;
 pub mod proxy;
 pub mod run;
+pub mod secrets;
 pub mod vm;

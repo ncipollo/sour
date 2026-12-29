@@ -82,7 +82,9 @@ mod tests {
             policy: CompiledPolicy {
                 version: 1,
                 allow: Vec::new(),
+                inject: Vec::new(),
             },
+            injected: Vec::new(),
             log_path: "log".into(),
             data_dir: "data".into(),
         }

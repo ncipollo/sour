@@ -3,13 +3,16 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::feature::policy::host::Host;
-use crate::feature::policy::{Policy, PolicyError, Rule, VERSION};
+use crate::feature::policy::inject::compile_injections;
+use crate::feature::policy::{CompiledInjection, Policy, PolicyError, Rule, VERSION};
 
 /// A validated, normalized policy. Serialized as JSON, it is the contract with proxy backends.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompiledPolicy {
     pub version: i64,
     pub allow: Vec<CompiledRule>,
+    /// The values are not part of this: see [`crate::feature::secrets`].
+    pub inject: Vec<CompiledInjection>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,13 +37,15 @@ pub fn compile(policy: &Policy) -> Result<CompiledPolicy, PolicyError> {
     if policy.version != VERSION {
         return Err(PolicyError::UnsupportedVersion(policy.version.to_string()));
     }
+    let allow: Vec<CompiledRule> = policy
+        .allow
+        .iter()
+        .map(compile_rule)
+        .collect::<Result<_, _>>()?;
     Ok(CompiledPolicy {
         version: VERSION,
-        allow: policy
-            .allow
-            .iter()
-            .map(compile_rule)
-            .collect::<Result<_, _>>()?,
+        inject: compile_injections(&policy.inject, &allow)?,
+        allow,
     })
 }
 
@@ -53,7 +58,7 @@ fn compile_rule(rule: &Rule) -> Result<CompiledRule, PolicyError> {
     })
 }
 
-fn compile_host(pattern: &str) -> Result<(MatchKind, String), PolicyError> {
+pub(super) fn compile_host(pattern: &str) -> Result<(MatchKind, String), PolicyError> {
     if pattern.is_empty() {
         return Err(PolicyError::EmptyHost);
     }

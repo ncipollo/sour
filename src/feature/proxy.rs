@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 pub use error::ProxyError;
 
 use crate::feature::policy::CompiledPolicy;
+use crate::feature::secrets::Secret;
 
 /// What a proxy needs in order to start.
 #[derive(Debug, Clone)]
@@ -23,6 +24,9 @@ pub struct ProxyConfig {
     /// A loopback address. Port 0 lets the operating system choose.
     pub listen: SocketAddr,
     pub policy: CompiledPolicy,
+    /// The header value for each entry of `policy.inject`, in order. A backend must not write
+    /// these to disk, logs or process arguments.
+    pub injected: Vec<Secret>,
     /// The decision log. Its directory also receives the proxy's other files for this run.
     pub log_path: PathBuf,
     /// The per-install data directory.

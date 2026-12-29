@@ -7,10 +7,11 @@ FIXTURES = ADDON_DIR.parent / "fixtures" / "policy"
 sys.path.insert(0, str(ADDON_DIR))
 
 
-def compiled(*rules):
-    """A compiled policy from (match, host, ports) tuples."""
+def compiled(*rules, inject=()):
+    """A compiled policy from (match, host, ports) tuples and (host, header) injections."""
     allow = [{"match": m, "host": h, "ports": list(p)} for m, h, p in rules]
-    return json.dumps({"version": 1, "allow": allow}).encode()
+    injections = [{"host": h, "header": n} for h, n in inject]
+    return json.dumps({"version": 1, "allow": allow, "inject": injections}).encode()
 
 
 # The log format of docs/log.md: event -> fields besides `ts` and `event`.

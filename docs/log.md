@@ -24,6 +24,8 @@ line has `ts` (UTC, ISO 8601) and `event`.
 - `rule` is the policy `host` that matched, normalized.
 - Bodies, headers, cookies and `Authorization` values are never logged. Paths and
   hostnames are, so a secret placed in either one will appear.
+- [Injected](policy.md#injecting-secrets) values are added to headers, so they are
+  never logged.
 
 ## What the proxy refuses
 

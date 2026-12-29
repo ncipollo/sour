@@ -28,7 +28,9 @@ async fn start_once(data_dir: PathBuf) -> Result<(), ImageError> {
         policy: CompiledPolicy {
             version: 1,
             allow: Vec::new(),
+            inject: Vec::new(),
         },
+        injected: Vec::new(),
         log_path: data_dir.join("ca-setup/requests.jsonl"),
         data_dir,
     };

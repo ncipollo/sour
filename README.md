@@ -144,6 +144,24 @@ host = "*.example.org"   # subdomains only, not example.org itself
 
 The full format and matching rules are in [docs/policy.md](docs/policy.md).
 
+### Keeping API keys out of the VM
+
+The proxy can add a key from your Mac to HTTPS requests for a host, so the VM never holds it:
+
+```toml
+[[allow]]
+host = "api.github.com"
+
+[[inject]]
+host = "api.github.com"
+header = "Authorization"
+value = "Bearer ${{cmd:gh auth token}}"   # or ${{env:GITHUB_TOKEN}}
+```
+
+`cmd:` **runs the command on your Mac** when a run starts, so only run policies you trust. The VM
+can still use the key for anything the API allows, and sees it if the API echoes it back. See
+[Injecting secrets](docs/policy.md#injecting-secrets).
+
 ## Logs
 
 Each run has a folder in `~/Library/Application Support/sour/runs/`, named by its start time (UTC)
@@ -202,6 +220,9 @@ Changing the guest's proxy settings removes its access rather than widening it.
 - **Allowed domains are a data path.** Anything the guest can read can be sent to a domain you
   allowed. Allow as little as you can.
 - The proxy does not recognize your Mac's own public addresses, if it has any.
+- An [injected key](docs/policy.md#injecting-secrets) is hidden from the VM but usable by it, and
+  an API that echoes credentials back exposes it.
+- A policy with a `cmd:` reference runs that command on your Mac.
 - Other programs running on your Mac can connect to the proxy while a run is active.
 - Golden images are built locally and must not be redistributed.
 

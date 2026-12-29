@@ -5,6 +5,7 @@
 
 mod args;
 mod files;
+mod input;
 mod process;
 mod ready;
 
@@ -48,8 +49,12 @@ impl Proxy for Mitmdump {
         let files = RunFiles::prepare(&config)?;
         let log = ReadyLog::open(&config.log_path, files.policy_hash.clone())?;
         let args = args::build(config.listen, &files);
-        let mut process = ProxyProcess::spawn(&self.program, &args, &files.output)?;
-        let port = self.wait_until_ready(&mut process, log, &files).await?;
+        let input = input::encode(&config.injected);
+        let mut process =
+            ProxyProcess::spawn(&self.program, &args, &files.output, input.is_some())?;
+        let port = self
+            .wait_until_ready(&mut process, input, log, &files)
+            .await?;
         Ok(MitmdumpHandle {
             listen_addr: SocketAddr::new(config.listen.ip(), port),
             ca_certificate: data_dir::ca_certificate(&config.data_dir),
@@ -62,10 +67,15 @@ impl Mitmdump {
     async fn wait_until_ready(
         &self,
         process: &mut ProxyProcess,
+        input: Option<Vec<u8>>,
         mut log: ReadyLog,
         files: &RunFiles,
     ) -> Result<u16, ProxyError> {
         let poll = async {
+            // Inside the timeout: a proxy that never reads would otherwise block the write.
+            if let (Some(bytes), Some(pipe)) = (input, process.take_input()) {
+                input::send(pipe, &bytes).await;
+            }
             loop {
                 // Checked first, so a proxy that reported ready and then died is not accepted.
                 if let Some(status) = process.exit_status() {

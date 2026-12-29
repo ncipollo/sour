@@ -1,0 +1,15 @@
+version = 1
+
+[[allow]]
+host = "api.example.com"
+ports = [443, 8443]
+
+[[inject]]
+host = "API.example.com."
+header = "Authorization"
+value = "Bearer ${{env:EXAMPLE_API_KEY}}"
+
+[[inject]]
+host = "api.example.com"
+header = "X-Api-Key"
+value = "${{cmd:printf key}}"

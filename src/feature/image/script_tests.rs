@@ -54,6 +54,8 @@ fn rejects_bad_arguments() {
     for args in [
         &["--flavor", "huge"][..],
         &["--flavor"],
+        &["--os", "ventura"],
+        &["--os"],
         &["--name", "-x"],
         &["--name", "sour-run-1-0123abcd"],
         &["--name", "ghcr.io/org/image"],
@@ -103,4 +105,51 @@ fn replacing_an_image_needs_confirmation() {
     );
     let accepted = text(&run(&["--yes"], 500, "sour-golden-base", ""));
     assert!(accepted.contains("reached-ensure-ca"), "{accepted}");
+}
+
+const VERSIONS: [(&str, &str, &str, u64); 8] = [
+    ("sonoma", "base", "22 GB", 60),
+    ("sequoia", "base", "25 GB", 60),
+    ("tahoe", "base", "27 GB", 60),
+    ("golden-gate", "base", "34 GB", 50),
+    ("sonoma", "xcode", "63 GB", 150),
+    ("sequoia", "xcode", "68 GB", 150),
+    ("tahoe", "xcode", "70 GB", 150),
+    ("golden-gate", "xcode", "70 GB", 100),
+];
+
+#[test]
+fn each_version_has_its_own_upstream_image_and_sizes() {
+    for (os, flavor, size, needed) in VERSIONS {
+        let args = ["--os", os, "--flavor", flavor];
+        let started = text(&run(&args, needed, "", ""));
+        let upstream = format!("about {size}: ghcr.io/cirruslabs/macos-{os}-{flavor}:latest");
+        assert!(started.contains(&upstream), "{started}");
+        assert!(started.contains("reached-ensure-ca"), "{started}");
+
+        let full = text(&run(&args, needed - 1, "", ""));
+        assert!(full.contains(&format!("{needed} GB needed")), "{full}");
+    }
+}
+
+#[test]
+fn only_golden_gate_leaves_the_version_out_of_the_name() {
+    for (os, flavor, _, _) in VERSIONS {
+        let name = if os == "golden-gate" {
+            format!("sour-golden-{flavor}")
+        } else {
+            format!("sour-golden-{os}-{flavor}")
+        };
+        let output = text(&run(&["--os", os, "--flavor", flavor], 500, &name, ""));
+        let expected = format!("left {name} unchanged");
+        assert!(output.contains(&expected), "{output}");
+    }
+}
+
+#[test]
+fn a_cached_download_of_another_version_does_not_count() {
+    let cached = "ghcr.io/cirruslabs/macos-golden-gate-base:latest";
+    let text = text(&run(&["--os", "tahoe"], 10, "", cached));
+    assert!(!text.contains("already downloaded"), "{text}");
+    assert!(text.contains("60 GB needed"), "{text}");
 }

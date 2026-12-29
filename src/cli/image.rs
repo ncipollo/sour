@@ -7,7 +7,7 @@ use crate::cli::report;
 use crate::feature::command::SystemRunner;
 use crate::feature::data_dir::data_dir;
 use crate::feature::doctor::{Context, DEFAULT_IMAGE, Platform};
-use crate::feature::image::{self, BuildOptions, Flavor};
+use crate::feature::image::{self, BuildOptions, Flavor, Os};
 
 #[derive(Args)]
 pub struct ImageArgs {
@@ -22,7 +22,11 @@ enum ImageCommand {
         /// The upstream image to start from.
         #[arg(long, value_enum, default_value_t = FlavorArg::Base)]
         flavor: FlavorArg,
-        /// Name of the local image [default: sour-golden-<flavor>].
+        /// The macOS version of the upstream image.
+        #[arg(long, value_enum, default_value_t = OsArg::GoldenGate)]
+        os: OsArg,
+        /// Name of the local image [default: sour-golden-<flavor>, or
+        /// sour-golden-<os>-<flavor> for another version than golden-gate].
         #[arg(long)]
         name: Option<String>,
         /// Replace an existing image without asking.
@@ -52,10 +56,35 @@ impl From<FlavorArg> for Flavor {
     }
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+enum OsArg {
+    Sonoma,
+    Sequoia,
+    Tahoe,
+    GoldenGate,
+}
+
+impl From<OsArg> for Os {
+    fn from(os: OsArg) -> Self {
+        match os {
+            OsArg::Sonoma => Self::Sonoma,
+            OsArg::Sequoia => Self::Sequoia,
+            OsArg::Tahoe => Self::Tahoe,
+            OsArg::GoldenGate => Self::GoldenGate,
+        }
+    }
+}
+
 pub fn run(args: ImageArgs) -> ExitCode {
     match args.command {
-        ImageCommand::Build { flavor, name, yes } => report(build(BuildOptions {
+        ImageCommand::Build {
+            flavor,
+            os,
+            name,
+            yes,
+        } => report(build(BuildOptions {
             flavor: flavor.into(),
+            os: os.into(),
             name,
             assume_yes: yes,
         })),

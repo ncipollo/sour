@@ -12,8 +12,30 @@ image is downloaded by you, from its public registry, when you build.
 ```sh
 sour image build                  # sour-golden-base, about 34 GB to download
 sour image build --flavor xcode   # sour-golden-xcode, about 70 GB to download
+sour image build --os tahoe       # sour-golden-tahoe-base
 sour image build --name my-image  # another local name
 ```
+
+## macOS versions
+
+| `--os` | macOS | Download: `base` / `xcode` | Free space needed: `base` / `xcode` | Tested |
+|---|---|---|---|---|
+| `golden-gate` (default) | 27 | 34 / 70 GB | 50 / 100 GB | `base`, with a 27.3 guest |
+| `tahoe` | 26 | 27 / 70 GB | 60 / 150 GB | no |
+| `sequoia` | 15 | 25 / 68 GB | 60 / 150 GB | no |
+| `sonoma` | 14 | 22 / 63 GB | 60 / 150 GB | no |
+
+The untested versions are built the same way, but nobody has yet run the build or
+the [network lockdown](lockdown.md) checks on them.
+
+To use an image other than `sour-golden-base`, name it:
+
+```sh
+sour doctor --image sour-golden-tahoe-base
+sour run --image sour-golden-tahoe-base --policy policy.toml
+```
+
+## Replacing an image
 
 An existing image of the same name is replaced only after you confirm, or with
 `--yes`. The new image is built aside and takes the name only once it is
@@ -23,7 +45,7 @@ The script can also be run from a checkout, with `sour` on `PATH` or named by
 `SOUR_BIN`:
 
 ```sh
-SOUR_BIN=target/release/sour scripts/build-image.sh --flavor base
+SOUR_BIN=target/release/sour scripts/build-image.sh --flavor base --os golden-gate
 ```
 
 The VM boots on `sour`'s virtual network with no proxy behind it, so it has no

@@ -36,10 +36,32 @@ impl Flavor {
     }
 }
 
+/// The macOS version of the upstream image.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Os {
+    Sonoma,
+    Sequoia,
+    Tahoe,
+    #[default]
+    GoldenGate,
+}
+
+impl Os {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Sonoma => "sonoma",
+            Self::Sequoia => "sequoia",
+            Self::Tahoe => "tahoe",
+            Self::GoldenGate => "golden-gate",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct BuildOptions {
     pub flavor: Flavor,
-    /// The local name; the script picks one for the flavor when absent.
+    pub os: Os,
+    /// The local name; the script picks one for the version and flavor when absent.
     pub name: Option<String>,
     /// Replace an existing image without asking.
     pub assume_yes: bool,
@@ -47,7 +69,9 @@ pub struct BuildOptions {
 
 impl BuildOptions {
     fn script_args(&self) -> Vec<String> {
-        let mut args = vec!["--flavor".to_owned(), self.flavor.as_str().to_owned()];
+        let mut args = ["--flavor", self.flavor.as_str(), "--os", self.os.as_str()]
+            .map(str::to_owned)
+            .to_vec();
         if let Some(name) = &self.name {
             args.extend(["--name".to_owned(), name.clone()]);
         }
@@ -82,15 +106,21 @@ mod tests {
 
     #[test]
     fn options_become_script_arguments() {
-        assert_eq!(BuildOptions::default().script_args(), ["--flavor", "base"]);
+        assert_eq!(
+            BuildOptions::default().script_args(),
+            ["--flavor", "base", "--os", "golden-gate"]
+        );
         let options = BuildOptions {
             flavor: Flavor::Xcode,
+            os: Os::Tahoe,
             name: Some("mine".to_owned()),
             assume_yes: true,
         };
         assert_eq!(
             options.script_args(),
-            ["--flavor", "xcode", "--name", "mine", "--yes"]
+            [
+                "--flavor", "xcode", "--os", "tahoe", "--name", "mine", "--yes"
+            ]
         );
     }
 }

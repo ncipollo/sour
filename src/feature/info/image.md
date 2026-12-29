@@ -10,18 +10,24 @@ allow redistributing it.
 ```sh
 sour image build </dev/null                  # sour-golden-base
 sour image build --flavor xcode </dev/null   # sour-golden-xcode, with Xcode
+sour image build --os tahoe </dev/null       # sour-golden-tahoe-base, macOS 26
 ```
 
 | Flag | Default | Meaning |
 |---|---|---|
 | `--flavor <base\|xcode>` | `base` | The upstream image to start from. |
-| `--name <name>` | `sour-golden-<flavor>` | Name of the local image. |
+| `--os <version>` | `golden-gate` | macOS version of the upstream image. |
+| `--name <name>` | `sour-golden-<flavor>` | Name of the local image. For another version, `sour-golden-<os>-<flavor>`. |
 | `--yes` | off | Replace an existing image without asking. |
 
-| Flavor | Download | Free space needed |
-|---|---|---|
-| `base` | about 34 GB | 50 GB |
-| `xcode` | about 70 GB | 100 GB |
+| `--os` | macOS | Download: `base` / `xcode` | Free space needed: `base` / `xcode` | Tested |
+|---|---|---|---|---|
+| `golden-gate` (default) | 27 | 34 / 70 GB | 50 / 100 GB | `base`, with a 27.3 guest |
+| `tahoe` | 26 | 27 / 70 GB | 60 / 150 GB | no |
+| `sequoia` | 15 | 25 / 68 GB | 60 / 150 GB | no |
+| `sonoma` | 14 | 22 / 63 GB | 60 / 150 GB | no |
+
+Use `golden-gate` unless the user asks for another version, and tell them it is untested.
 
 An already downloaded upstream image needs only 10 GB free. No window opens.
 
@@ -51,4 +57,4 @@ The VM has no network access while it is provisioned.
   it with `tart delete <name>-building`.
 - `not enough disk space`: free space, or set `TART_HOME` to a larger volume.
 - Rebuild after deleting `~/Library/Application Support/sour`, which makes a new CA. For a newer
-  upstream image, `tart pull ghcr.io/cirruslabs/macos-golden-gate-<flavor>:latest` first.
+  upstream image, `tart pull ghcr.io/cirruslabs/macos-<os>-<flavor>:latest` first.

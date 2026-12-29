@@ -1,6 +1,6 @@
 use crate::feature::command::CommandRunner;
 use crate::feature::doctor::CheckResult;
-use crate::feature::tart::{self, VmInfo};
+use crate::feature::vm::tart::{self, VmInfo};
 
 const IMAGE: &str = "golden image";
 const VMS: &str = "running VMs";

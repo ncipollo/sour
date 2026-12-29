@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 use crate::feature::command::{CommandError, CommandOutput, CommandRunner};
@@ -6,6 +7,7 @@ use crate::feature::command::{CommandError, CommandOutput, CommandRunner};
 #[derive(Default)]
 pub(crate) struct FakeRunner {
     responses: HashMap<String, CommandOutput>,
+    calls: RefCell<Vec<String>>,
 }
 
 impl FakeRunner {
@@ -26,11 +28,16 @@ impl FakeRunner {
         self.responses.insert(command.to_owned(), output);
         self
     }
+
+    pub(crate) fn calls(&self) -> Vec<String> {
+        self.calls.borrow().clone()
+    }
 }
 
 impl CommandRunner for FakeRunner {
     fn run(&self, program: &str, args: &[&str]) -> Result<CommandOutput, CommandError> {
         let command = [&[program], args].concat().join(" ");
+        self.calls.borrow_mut().push(command.clone());
         self.responses
             .get(&command)
             .cloned()

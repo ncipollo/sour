@@ -1,7 +1,9 @@
 //! What a run has created, so that all of it can be taken down again.
 
+use std::cell::Cell;
 use std::fs::File;
 use std::future;
+use std::io;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -14,12 +16,25 @@ use crate::feature::proxy::mitmdump::any_loopback_port;
 use crate::feature::proxy::{Proxy, ProxyConfig, ProxyHandle};
 use crate::feature::run::RunError;
 use crate::feature::run::guest_env;
+use crate::feature::run::guest_volumes;
 use crate::feature::run::machine::{Machine, Network, Vm};
 use crate::feature::run::plan::Plan;
-use crate::feature::vm::{RunOptions, Vms};
+use crate::feature::vm::{Disk, RunOptions, Vms};
 
 /// How long `tart run` gets to end after its VM was stopped.
 const EXIT_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long the command that shuts the guest down gets, and then the guest itself.
+const SHUTDOWN_COMMAND_TIMEOUT: Duration = shutdown_limit(10);
+const SHUTDOWN_TIMEOUT: Duration = shutdown_limit(60);
+
+/// Short under test, so that a guest that never shuts down does not stall it.
+const fn shutdown_limit(seconds: u64) -> Duration {
+    if cfg!(test) {
+        Duration::from_millis(seconds)
+    } else {
+        Duration::from_secs(seconds)
+    }
+}
 
 pub(super) struct Session<'a, H, N, V> {
     vms: Vms<'a>,
@@ -30,6 +45,8 @@ pub(super) struct Session<'a, H, N, V> {
     vm: Option<V>,
     /// Set before cloning, so a half-made clone is removed too.
     cloned: bool,
+    /// Whether the guest has answered, and so can be asked to shut down.
+    answered: Cell<bool>,
 }
 
 impl<'a, H: ProxyHandle, N: Network, V: Vm> Session<'a, H, N, V> {
@@ -46,6 +63,7 @@ impl<'a, H: ProxyHandle, N: Network, V: Vm> Session<'a, H, N, V> {
             network: None,
             vm: None,
             cloned: false,
+            answered: Cell::new(false),
         }
     }
 
@@ -92,6 +110,8 @@ impl<'a, H: ProxyHandle, N: Network, V: Vm> Session<'a, H, N, V> {
         self.network = Some(network);
         let mut options = RunOptions::new(self.plan.vm.name().clone(), link);
         options.display = self.plan.display;
+        let disks = self.plan.disks.iter().map(Disk::try_clone);
+        options.disks = disks.collect::<io::Result<_>>().map_err(RunError::Start)?;
         options.output = Some(File::create(self.tart_log()).map_err(RunError::Start)?);
         self.vm = Some(machine.boot(options).map_err(RunError::Start)?);
         Ok(())
@@ -110,7 +130,7 @@ impl<'a, H: ProxyHandle, N: Network, V: Vm> Session<'a, H, N, V> {
             exit = vm.wait() => exit.map_err(|status| vm_error(&status, &log)),
             status = proxy.wait_exit() => Err(RunError::ProxyDied(status)),
             reason = network.wait_failure() => Err(RunError::NetworkDied(reason)),
-            error = set_up_guest(machine, self.plan, self.notify) => Err(error),
+            error = set_up_guest(machine, self.plan, &self.answered, self.notify) => Err(error),
         }
     }
 
@@ -119,7 +139,11 @@ impl<'a, H: ProxyHandle, N: Network, V: Vm> Session<'a, H, N, V> {
     }
 
     /// Stops the VM, deletes it, stops the proxy and says where the log is.
-    pub(super) async fn teardown(mut self) -> Result<(), RunError> {
+    pub(super) async fn teardown<M>(mut self, machine: &M) -> Result<(), RunError>
+    where
+        M: Machine<Network = N, Vm = V>,
+    {
+        self.shut_down_guest(machine).await;
         let removed = self.remove_vm().await;
         if let Some(proxy) = self.proxy.take() {
             proxy.stop().await;
@@ -128,6 +152,28 @@ impl<'a, H: ProxyHandle, N: Network, V: Vm> Session<'a, H, N, V> {
         // Only now, so the VM never loses its link while it is still meant to have one.
         drop(self.network.take());
         removed
+    }
+
+    /// Lets the guest write out what it holds for its volumes before `tart stop` cuts it off.
+    async fn shut_down_guest<M: Machine>(&mut self, machine: &M) {
+        let writes = self.plan.disks.iter().any(|disk| !disk.read_only);
+        let Some(vm) = &mut self.vm else { return };
+        if !writes || !self.answered.get() {
+            return;
+        }
+        // Already over, so there is nothing left to ask.
+        if time::timeout(Duration::ZERO, vm.wait()).await.is_ok() {
+            return;
+        }
+        let asked = time::timeout(
+            SHUTDOWN_COMMAND_TIMEOUT,
+            machine.shut_down(self.plan.vm.name()),
+        );
+        // Its outcome says little: the connection can drop as the guest goes away.
+        let _ = asked.await;
+        if time::timeout(SHUTDOWN_TIMEOUT, vm.wait()).await.is_err() {
+            (self.notify)("the VM did not shut down; recent writes to its volumes may be lost");
+        }
     }
 
     async fn remove_vm(&mut self) -> Result<(), RunError> {
@@ -158,11 +204,24 @@ impl<'a, H: ProxyHandle, N: Network, V: Vm> Session<'a, H, N, V> {
     }
 }
 
-/// Sets the guest's variables once it can be reached, then reports that it is ready. Resolves only
-/// on failure, so a run that goes well is not ended by it.
-async fn set_up_guest<M: Machine>(machine: &M, plan: &Plan, notify: &dyn Fn(&str)) -> RunError {
+/// Once the guest can be reached, waits for its volumes, sets its variables and reports that it is
+/// ready. Resolves only on failure, so a run that goes well is not ended by it.
+async fn set_up_guest<M: Machine>(
+    machine: &M,
+    plan: &Plan,
+    answered: &Cell<bool>,
+    notify: &dyn Fn(&str),
+) -> RunError {
     let name = plan.vm.name();
     machine.wait_ready(name).await;
+    answered.set(true);
+    if !plan.volumes.is_empty()
+        && let Err(reason) = machine
+            .apply(name, &guest_volumes::script(&plan.volumes))
+            .await
+    {
+        return RunError::VolumeMount(reason);
+    }
     if !plan.env.is_empty()
         && let Err(reason) = machine.apply(name, &guest_env::script(&plan.env)).await
     {

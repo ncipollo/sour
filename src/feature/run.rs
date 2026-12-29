@@ -1,11 +1,12 @@
 //! One disposable VM whose only way out is the policy proxy.
 //!
-//! The order is fixed: checks, policy, proxy, clone, network and VM, wait, teardown. The VM is not
+//! The order is fixed: checks, policy, volumes, proxy, clone, network and VM, wait, teardown. The VM is not
 //! created until the proxy reports that it is enforcing the policy, and if the proxy or the network
 //! fails the VM is stopped. Teardown runs on every way out.
 
 mod error;
 mod guest_env;
+mod guest_volumes;
 mod machine;
 mod plan;
 mod session;
@@ -25,6 +26,7 @@ use crate::feature::doctor::Platform;
 use crate::feature::proxy::Proxy;
 use crate::feature::proxy::mitmdump::Mitmdump;
 use crate::feature::secrets::Variables;
+use crate::feature::volume::VolumeMount;
 
 pub use error::RunError;
 use machine::{Machine, SystemMachine};
@@ -38,6 +40,7 @@ pub struct RunRequest {
     pub policy: PathBuf,
     /// The golden image to clone.
     pub image: String,
+    pub volumes: Vec<VolumeMount>,
     pub headless: bool,
     pub keep_vm: bool,
     /// Delete VMs that crashed runs left behind, rather than only listing them.
@@ -102,6 +105,6 @@ async fn execute<P: Proxy, M: Machine>(
         () = signals.received() => Err(RunError::Interrupted),
         outcome = session.supervise(&env.proxy, &env.machine) => outcome,
     };
-    let cleanup = session.teardown().await;
+    let cleanup = session.teardown(&env.machine).await;
     outcome.and(cleanup)
 }

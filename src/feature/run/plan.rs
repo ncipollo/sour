@@ -10,7 +10,8 @@ use crate::feature::doctor::{self, Context};
 use crate::feature::policy::{self, CompiledPolicy};
 use crate::feature::run::{Env, RunError, RunRequest};
 use crate::feature::secrets::{self, Secret};
-use crate::feature::vm::{Display, THROWAWAY_PREFIX, ThrowawayName, VmName, Vms};
+use crate::feature::vm::{Disk, Display, THROWAWAY_PREFIX, ThrowawayName, VmName, Vms};
+use crate::feature::volume::{VolumeMount, Volumes};
 
 pub(super) struct Plan {
     pub policy: CompiledPolicy,
@@ -19,6 +20,9 @@ pub(super) struct Plan {
     /// The policy's `[env]` table.
     pub env: BTreeMap<String, String>,
     pub image: VmName,
+    pub volumes: Vec<VolumeMount>,
+    /// The volumes' images, locked for as long as the plan lives.
+    pub disks: Vec<Disk>,
     pub vm: ThrowawayName,
     pub display: Display,
     pub keep_vm: bool,
@@ -42,6 +46,8 @@ impl Plan {
         handle_leftovers(&Vms::new(env.runner), request.remove_leftovers)?;
         let source = policy::load(&request.policy)?;
         let policy = policy::compile(&source)?;
+        // Like the secrets, before anything is created.
+        let disks = Volumes::new(env.runner, &data_dir).open(&request.volumes)?;
         // Before anything is created, so that a missing secret leaves nothing behind.
         let injected = secrets::resolve(&source.inject, env.variables).await?;
         let vm = ThrowawayName::generate();
@@ -58,6 +64,8 @@ impl Plan {
             },
             keep_vm: request.keep_vm,
             vm,
+            volumes: request.volumes.clone(),
+            disks,
             data_dir,
             run_dir,
         })

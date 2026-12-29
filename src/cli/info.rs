@@ -20,6 +20,7 @@ enum InfoTopic {
     Policy,
     Secrets,
     Run,
+    Volume,
     Logs,
 }
 
@@ -74,6 +75,7 @@ mod tests {
             "setup" | "doctor" => Some("setup"),
             "image build" => Some("image"),
             "policy check" => Some("policy"),
+            "volume create" | "volume list" | "volume delete" => Some("volume"),
             "info" => Some("general"),
             _ => None,
         }

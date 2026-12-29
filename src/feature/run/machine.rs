@@ -21,6 +21,7 @@ const READY_INTERVAL: Duration = Duration::from_secs(2);
 /// Keeps one hung `tart exec` from hiding that the guest has come up.
 const READY_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
 const APPLY_TIMEOUT: Duration = Duration::from_secs(30);
+const SHUTDOWN_SCRIPT: &str = "sudo -n /sbin/shutdown -h now\n";
 
 pub(super) trait Network {
     /// Resolves if the network fails.
@@ -47,6 +48,9 @@ pub(super) trait Machine {
 
     /// Runs `script` in a guest that is ready. Safe to cancel.
     fn apply(&self, name: &VmName, script: &str) -> impl Future<Output = Result<(), String>>;
+
+    /// Asks a guest that is ready to shut down. Safe to cancel.
+    fn shut_down(&self, name: &VmName) -> impl Future<Output = Result<(), String>>;
 }
 
 pub(super) struct SystemMachine;
@@ -84,6 +88,10 @@ impl Machine for SystemMachine {
         time::timeout(APPLY_TIMEOUT, pipe_to_guest(name, script))
             .await
             .unwrap_or_else(|_| Err("`tart exec` did not finish".to_owned()))
+    }
+
+    async fn shut_down(&self, name: &VmName) -> Result<(), String> {
+        pipe_to_guest(name, SHUTDOWN_SCRIPT).await
     }
 }
 

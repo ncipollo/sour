@@ -12,11 +12,14 @@ use std::process::Command;
 use crate::feature::command::CommandRunner;
 use crate::feature::doctor::{self, Context, DEFAULT_IMAGE};
 use crate::feature::image::{self, BuildOptions};
+use crate::feature::prompt;
 use crate::feature::vm::tart;
 
 pub use error::SetupError;
 
 const SCRIPT: &str = include_str!("../../scripts/setup.sh");
+const BUILD_QUESTION: &str =
+    "There is no golden image yet. Building it downloads about 34 GB. Build it now?";
 
 pub fn run(context: &Context) -> Result<(), SetupError> {
     doctor::require_supported_host(&context.platform)?;
@@ -56,26 +59,12 @@ fn offer_image(
         .any(|vm| vm.is_local() && vm.name == DEFAULT_IMAGE)
     {
         writeln!(output, "The golden image {DEFAULT_IMAGE} exists.")?;
-    } else if confirms_build(input, output)? {
+    } else if prompt::confirms(BUILD_QUESTION, input, output)? {
         build()?;
     } else {
         writeln!(output, "Build it later with: sour image build")?;
     }
     Ok(())
-}
-
-/// No answer means no.
-fn confirms_build(input: &mut dyn BufRead, output: &mut dyn Write) -> io::Result<bool> {
-    write!(
-        output,
-        "There is no golden image yet. Building it downloads about 34 GB. Build it now? [y/N] "
-    )?;
-    output.flush()?;
-    let mut answer = String::new();
-    if input.read_line(&mut answer)? == 0 {
-        writeln!(output)?;
-    }
-    Ok(matches!(answer.trim(), "y" | "Y" | "yes"))
 }
 
 #[cfg(test)]

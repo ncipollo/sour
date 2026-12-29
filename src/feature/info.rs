@@ -44,6 +44,11 @@ pub const TOPICS: &[Topic] = &[
         page: include_str!("info/run.md"),
     },
     Topic {
+        name: "volume",
+        summary: "sour volume: disks that keep data between runs",
+        page: include_str!("info/volume.md"),
+    },
+    Topic {
         name: "logs",
         summary: "The run folder, requests.jsonl and denied requests",
         page: include_str!("info/logs.md"),

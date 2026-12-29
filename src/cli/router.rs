@@ -8,6 +8,7 @@ use crate::cli::info::{self, InfoArgs};
 use crate::cli::policy::{self, PolicyArgs};
 use crate::cli::run::{self, RunArgs};
 use crate::cli::setup;
+use crate::cli::volume::{self, VolumeArgs};
 
 #[derive(Parser)]
 #[command(name = "sour", version, about)]
@@ -26,6 +27,8 @@ enum Command {
     Doctor(DoctorArgs),
     /// Manage the golden VM image.
     Image(ImageArgs),
+    /// Manage disk volumes that outlive runs.
+    Volume(VolumeArgs),
     /// Work with network policy files.
     Policy(PolicyArgs),
     /// Print documentation for agents: how to set up and use sour.
@@ -44,6 +47,7 @@ fn route(cli: Cli) -> ExitCode {
         Command::Setup => setup::run(),
         Command::Doctor(args) => doctor::run(args),
         Command::Image(args) => image::run(args),
+        Command::Volume(args) => volume::run(args),
         Command::Policy(args) => policy::run(args),
         Command::Info(args) => info::run(args),
     }
@@ -67,6 +71,12 @@ mod tests {
             &["sour", "setup"],
             &["sour", "doctor"],
             &["sour", "image", "build"],
+            &["sour", "volume", "create", "cache", "--size", "50G"],
+            &["sour", "volume", "list"],
+            &["sour", "volume", "delete", "cache", "--yes"],
+            &[
+                "sour", "run", "--policy", "p.toml", "--volume", "a", "--volume", "b:ro",
+            ],
             &["sour", "policy", "check", "policy.toml"],
             &["sour", "info"],
             &["sour", "info", "run"],

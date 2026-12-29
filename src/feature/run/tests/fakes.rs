@@ -29,6 +29,10 @@ pub(super) enum Fail {
     Apply,
     /// Setting the variables never finishes.
     ApplyHangs,
+    /// The guest's volumes do not mount.
+    Mount,
+    /// The guest is asked to shut down and does not.
+    ShutdownHangs,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -307,12 +311,27 @@ impl Machine for &TestMachine {
     }
 
     async fn apply(&self, _name: &VmName, script: &str) -> Result<(), String> {
-        self.journal.add("apply env");
+        let mounting = script.contains("did not mount");
+        self.journal.add(if mounting {
+            "check volumes"
+        } else {
+            "apply env"
+        });
         self.scripts.borrow_mut().push(script.to_owned());
         match self.fail {
             Fail::Apply => Err("scripted failure".to_owned()),
+            Fail::Mount if mounting => Err("scripted failure".to_owned()),
             Fail::ApplyHangs => std::future::pending().await,
             _ => Ok(()),
         }
+    }
+
+    async fn shut_down(&self, _name: &VmName) -> Result<(), String> {
+        self.journal.add("shut down guest");
+        if self.fail == Fail::ShutdownHangs {
+            std::future::pending::<()>().await;
+        }
+        self.shutdown.send_replace(true);
+        Err("the connection dropped".to_owned())
     }
 }

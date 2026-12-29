@@ -9,6 +9,7 @@ use crate::feature::proxy::ProxyError;
 use crate::feature::secrets::SecretError;
 use crate::feature::vm::InvalidVmName;
 use crate::feature::vm::tart::TartError;
+use crate::feature::volume::VolumeError;
 
 #[derive(Debug)]
 pub enum RunError {
@@ -19,6 +20,7 @@ pub enum RunError {
     Name(InvalidVmName),
     Proxy(ProxyError),
     Tart(TartError),
+    Volume(VolumeError),
     Network(NetworkError),
     /// A file or process the run needs could not be created.
     Start(io::Error),
@@ -28,6 +30,8 @@ pub enum RunError {
     NetworkDied(String),
     /// The policy's variables could not be set in the guest.
     GuestEnv(String),
+    /// A volume did not show up in the guest.
+    VolumeMount(String),
     Interrupted,
     /// Teardown could not remove the VM.
     Leftover {
@@ -36,17 +40,26 @@ pub enum RunError {
     },
 }
 
-impl fmt::Display for RunError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl RunError {
+    /// The error from another part of `sour`, whose message needs nothing added.
+    fn wrapped(&self) -> Option<&dyn fmt::Display> {
         match self {
-            Self::Preflight(error) => error.fmt(f),
+            Self::Preflight(error) => Some(error),
+            Self::Policy(error) => Some(error),
+            Self::Secret(error) => Some(error),
+            Self::Name(error) => Some(error),
+            Self::Proxy(error) => Some(error),
+            Self::Tart(error) => Some(error),
+            Self::Volume(error) => Some(error),
+            Self::Network(error) => Some(error),
+            _ => None,
+        }
+    }
+
+    /// The message for a failure of the run itself.
+    fn describe(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
             Self::NoHome => write!(f, "no home directory; set HOME"),
-            Self::Policy(error) => error.fmt(f),
-            Self::Secret(error) => error.fmt(f),
-            Self::Name(error) => error.fmt(f),
-            Self::Proxy(error) => error.fmt(f),
-            Self::Tart(error) => error.fmt(f),
-            Self::Network(error) => error.fmt(f),
             Self::Start(error) => write!(f, "cannot start the run: {error}"),
             Self::Vm(reason) => write!(f, "the VM failed: {reason}"),
             Self::ProxyDied(status) => {
@@ -59,11 +72,27 @@ impl fmt::Display for RunError {
                 f,
                 "cannot set the environment in the VM ({reason}), so it was stopped"
             ),
+            Self::VolumeMount(reason) => write!(
+                f,
+                "a volume is not available in the VM ({reason}), so it was stopped; an earlier \
+                 run may have renamed or reformatted it"
+            ),
             Self::Interrupted => write!(f, "interrupted"),
             Self::Leftover { name, reason } => write!(
                 f,
                 "the VM {name} may remain ({reason}); delete it with `tart delete {name}`"
             ),
+            // The wrapped errors, which `fmt` handles.
+            other => write!(f, "{other:?}"),
+        }
+    }
+}
+
+impl fmt::Display for RunError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.wrapped() {
+            Some(error) => error.fmt(f),
+            None => self.describe(f),
         }
     }
 }
@@ -86,4 +115,5 @@ wraps!(Secret, SecretError);
 wraps!(Name, InvalidVmName);
 wraps!(Proxy, ProxyError);
 wraps!(Tart, TartError);
+wraps!(Volume, VolumeError);
 wraps!(Network, NetworkError);

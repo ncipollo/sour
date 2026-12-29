@@ -56,6 +56,9 @@ on the subnet, macOS Local Network Privacy blocked Python with `No route to
 host` and raised a permission prompt. Apple's `curl` and Safari were not
 affected. At `198.18.0.1` (a range reserved for benchmarking) Python connected.
 
+The implementation is `src/feature/network.rs`. It bounds the memory held by
+guest connections rather than fixing how many there may be.
+
 ## What the prototype forwards
 
 Everything not listed here is dropped before it reaches the TCP/IP stack.

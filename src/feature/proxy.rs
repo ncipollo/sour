@@ -1,0 +1,54 @@
+//! The host proxy that enforces the policy.
+//!
+//! The rest of `sour` knows only the traits here, so the backend can be replaced without changing
+//! the run flow or the policy format.
+
+#[cfg(test)]
+pub(crate) mod fake;
+pub mod mitmdump;
+
+mod error;
+
+use std::future::Future;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+
+pub use error::ProxyError;
+
+use crate::feature::policy::CompiledPolicy;
+
+/// What a proxy needs in order to start.
+#[derive(Debug, Clone)]
+pub struct ProxyConfig {
+    /// A loopback address. Port 0 lets the operating system choose.
+    pub listen: SocketAddr,
+    pub policy: CompiledPolicy,
+    /// The decision log. Its directory also receives the proxy's other files for this run.
+    pub log_path: PathBuf,
+    /// The per-install data directory.
+    pub data_dir: PathBuf,
+}
+
+pub trait Proxy {
+    type Handle: ProxyHandle;
+
+    /// Starts the proxy. Returns only once it is listening and enforcing the policy.
+    fn start(
+        &self,
+        config: ProxyConfig,
+    ) -> impl Future<Output = Result<Self::Handle, ProxyError>> + Send;
+}
+
+/// A running proxy. Dropping the handle kills it.
+pub trait ProxyHandle: Send {
+    /// Where the proxy is listening.
+    fn listen_addr(&self) -> SocketAddr;
+
+    /// The public certificate that clients of the proxy have to trust.
+    fn ca_cert_path(&self) -> &Path;
+
+    /// Resolves when the proxy dies, describing how. Safe to cancel and call again.
+    fn wait_exit(&mut self) -> impl Future<Output = String> + Send;
+
+    fn stop(self) -> impl Future<Output = ()> + Send;
+}

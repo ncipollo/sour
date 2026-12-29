@@ -8,6 +8,7 @@ image, logs every request, and deletes the VM afterwards. No root or `sudo` is n
 
 | Command | Does | Details |
 |---|---|---|
+| `sour setup` | Install or upgrade Tart and mitmproxy | `sour info setup` |
 | `sour doctor` | Check the prerequisites | `sour info setup` |
 | `sour image build` | Build the golden VM image | `sour info image` |
 | `sour policy check <file>` | Validate a network policy | `sour info policy` |
@@ -16,7 +17,7 @@ image, logs every request, and deletes the VM afterwards. No root or `sudo` is n
 
 ## Workflow, from a fresh Mac
 
-1. Install `sour`, Tart and mitmproxy, then run `sour doctor`: `sour info setup`.
+1. Install `sour`, run `sour setup` to get Tart and mitmproxy, then `sour doctor`: `sour info setup`.
 2. Build the golden image, once: `sour info image`.
 3. Write a policy file and check it: `sour info policy`. For API keys: `sour info secrets`.
 4. Run a VM, work in it with `tart exec`, shut it down: `sour info run`.

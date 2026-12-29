@@ -7,6 +7,7 @@ pub mod info;
 pub mod policy;
 pub mod router;
 pub mod run;
+pub mod setup;
 
 use std::fmt::Display;
 use std::process::ExitCode;

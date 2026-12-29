@@ -7,6 +7,7 @@ use crate::cli::image::{self, ImageArgs};
 use crate::cli::info::{self, InfoArgs};
 use crate::cli::policy::{self, PolicyArgs};
 use crate::cli::run::{self, RunArgs};
+use crate::cli::setup;
 
 #[derive(Parser)]
 #[command(name = "sour", version, about)]
@@ -19,6 +20,8 @@ pub(crate) struct Cli {
 enum Command {
     /// Run a throwaway VM behind the network policy.
     Run(RunArgs),
+    /// Install or upgrade the tools sour needs.
+    Setup,
     /// Check that the host prerequisites are installed.
     Doctor(DoctorArgs),
     /// Manage the golden VM image.
@@ -38,6 +41,7 @@ pub fn run() -> ExitCode {
 fn route(cli: Cli) -> ExitCode {
     match cli.command {
         Command::Run(args) => run::run(args),
+        Command::Setup => setup::run(),
         Command::Doctor(args) => doctor::run(args),
         Command::Image(args) => image::run(args),
         Command::Policy(args) => policy::run(args),
@@ -60,6 +64,7 @@ mod tests {
     fn subcommands_parse() {
         for args in [
             &["sour", "run", "--policy", "policy.toml"][..],
+            &["sour", "setup"],
             &["sour", "doctor"],
             &["sour", "image", "build"],
             &["sour", "policy", "check", "policy.toml"],

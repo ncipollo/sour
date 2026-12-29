@@ -5,6 +5,7 @@
 //! fails the VM is stopped. Teardown runs on every way out.
 
 mod error;
+mod guest_env;
 mod machine;
 mod plan;
 mod session;

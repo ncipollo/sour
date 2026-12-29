@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
 
 use crate::feature::policy::ValueTemplate;
@@ -11,6 +13,9 @@ pub struct Policy {
     pub allow: Vec<Rule>,
     #[serde(default)]
     pub inject: Vec<Injection>,
+    /// Set in the VM's shells. Not part of the compiled policy.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
 }
 
 /// One `[[allow]]` entry.

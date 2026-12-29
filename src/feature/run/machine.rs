@@ -8,6 +8,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
+use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use tokio::task::{self, JoinHandle};
 use tokio::time;
@@ -19,6 +20,7 @@ use crate::feature::vm::{RunOptions, VmName};
 const READY_INTERVAL: Duration = Duration::from_secs(2);
 /// Keeps one hung `tart exec` from hiding that the guest has come up.
 const READY_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
+const APPLY_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(super) trait Network {
     /// Resolves if the network fails.
@@ -42,6 +44,9 @@ pub(super) trait Machine {
 
     /// Resolves once `tart exec` reaches the guest, which may be never. Safe to cancel.
     fn wait_ready(&self, name: &VmName) -> impl Future<Output = ()>;
+
+    /// Runs `script` in a guest that is ready. Safe to cancel.
+    fn apply(&self, name: &VmName, script: &str) -> impl Future<Output = Result<(), String>>;
 }
 
 pub(super) struct SystemMachine;
@@ -74,6 +79,36 @@ impl Machine for SystemMachine {
             time::sleep(READY_INTERVAL).await;
         }
     }
+
+    async fn apply(&self, name: &VmName, script: &str) -> Result<(), String> {
+        time::timeout(APPLY_TIMEOUT, pipe_to_guest(name, script))
+            .await
+            .unwrap_or_else(|_| Err("`tart exec` did not finish".to_owned()))
+    }
+}
+
+/// The script goes on standard input, so that it is not in the arguments of a host process.
+async fn pipe_to_guest(name: &VmName, script: &str) -> Result<(), String> {
+    let describe = |error: io::Error| format!("cannot run `tart exec`: {error}");
+    let mut child = Command::new(TART)
+        .args(["exec", "-i", name.as_str(), "bash", "-s"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(describe)?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(script.as_bytes()).await.map_err(describe)?;
+    }
+    let output = child.wait_with_output().await.map_err(describe)?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let reason = stderr.trim().lines().last();
+    Err(reason.map_or_else(|| output.status.to_string(), str::to_owned))
 }
 
 /// Not through `CommandRunner`, which would block the run while the command is under way.

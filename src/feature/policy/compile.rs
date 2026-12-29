@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::feature::policy::env::check_env;
 use crate::feature::policy::host::Host;
 use crate::feature::policy::inject::compile_injections;
 use crate::feature::policy::{CompiledInjection, Policy, PolicyError, Rule, VERSION};
@@ -37,6 +38,7 @@ pub fn compile(policy: &Policy) -> Result<CompiledPolicy, PolicyError> {
     if policy.version != VERSION {
         return Err(PolicyError::UnsupportedVersion(policy.version.to_string()));
     }
+    check_env(&policy.env)?;
     let allow: Vec<CompiledRule> = policy
         .allow
         .iter()

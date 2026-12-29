@@ -37,6 +37,7 @@ file or the destination is invalid. The port defaults to 443.
 | `inject.host` | yes | An exact hostname or IP address that some `allow` rule covers. |
 | `inject.header` | yes | The header to set. |
 | `inject.value` | yes | The header's value, with at least one reference to a secret. |
+| `env` | no | A table of [environment variables](#environment-variables) to set in the VM. |
 
 Unknown keys are errors. Plain HTTP on port 80 has to be listed explicitly.
 
@@ -88,6 +89,29 @@ host = "10.1.2.3" # where the name above points
 
 This does not recognize your Mac's own public addresses, if it has any.
 
+## Environment variables
+
+`sour run` sets the variables in `[env]` in the VM, for example placeholders for tools that refuse to
+start without a key:
+
+```toml
+version = 1
+
+[env]
+GITHUB_TOKEN = "placeholder"
+```
+
+- **Everything in the VM can read them.** Do not put real keys here: see
+  [Injecting secrets](#injecting-secrets).
+- Values are literal. There are no `env:` or `cmd:` references, and a value containing `${{` is
+  rejected, as is one with a control character.
+- Names match `[A-Za-z_][A-Za-z0-9_]*`. The proxy and CA bundle variables that `sour` sets cannot
+  be replaced.
+- They are set once the VM answers, before `sour: VM ready`, in shells started from then on. A
+  program started without a shell does not get them.
+- If they cannot be set, the run stops. They need the Tart guest agent: without it they are not set,
+  and `VM ready` is never printed.
+
 ## Injecting secrets
 
 A key stored in the VM can be read by anything running there. Instead, the proxy
@@ -138,7 +162,8 @@ terminal through standard input; what it prints to standard error is shown.
   cannot be set.
 
 Some tools refuse to start without a key. Give them any placeholder inside the
-VM, such as `export GITHUB_TOKEN=placeholder`; the proxy replaces what they send.
+VM with [`[env]`](#environment-variables), such as `GITHUB_TOKEN = "placeholder"`; the proxy
+replaces what they send.
 
 ### Limits
 

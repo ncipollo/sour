@@ -4,6 +4,7 @@
 //! identically, and `fixtures/policy/` holds the shared test vectors.
 
 mod compile;
+mod env;
 mod error;
 mod host;
 mod inject;

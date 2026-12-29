@@ -26,6 +26,9 @@ pub(super) enum Fail {
     Spawn,
     VmExit,
     Delete,
+    Apply,
+    /// Setting the variables never finishes.
+    ApplyHangs,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -205,6 +208,8 @@ pub(super) struct TestMachine {
     broken: watch::Sender<bool>,
     /// Whether the guest answers. It does not unless told to.
     ready: watch::Sender<bool>,
+    /// The scripts run in the guest.
+    scripts: RefCell<Vec<String>>,
     /// Keeps the guest ends open for as long as a real `tart` would.
     links: Rc<RefCell<Vec<UnixDatagram>>>,
 }
@@ -217,12 +222,17 @@ impl TestMachine {
             shutdown: watch::Sender::new(fail == Fail::VmExit),
             broken: watch::Sender::new(false),
             ready: watch::Sender::new(false),
+            scripts: RefCell::default(),
             links: Rc::default(),
         }
     }
 
     pub(super) fn shut_down(&self) {
         self.shutdown.send_replace(true);
+    }
+
+    pub(super) fn scripts(&self) -> Vec<String> {
+        self.scripts.borrow().clone()
     }
 
     pub(super) fn answer(&self) {
@@ -294,5 +304,15 @@ impl Machine for &TestMachine {
     async fn wait_ready(&self, _name: &VmName) {
         self.journal.add("waiting for the guest");
         let _ = self.ready.subscribe().wait_for(|&ready| ready).await;
+    }
+
+    async fn apply(&self, _name: &VmName, script: &str) -> Result<(), String> {
+        self.journal.add("apply env");
+        self.scripts.borrow_mut().push(script.to_owned());
+        match self.fail {
+            Fail::Apply => Err("scripted failure".to_owned()),
+            Fail::ApplyHangs => std::future::pending().await,
+            _ => Ok(()),
+        }
     }
 }

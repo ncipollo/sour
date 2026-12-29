@@ -173,6 +173,62 @@ async fn failures_are_noticed_while_waiting_for_the_guest() {
     }
 }
 
+fn env_policy(fixture: &Fixture) {
+    let policy = "version = 1\n[env]\nTOKEN = 'placeholder'\n";
+    fs::write(&fixture.request.policy, policy).unwrap();
+}
+
+#[tokio::test]
+async fn sets_the_variables_before_saying_ready() {
+    let fixture = Fixture::new(Fail::Nothing);
+    env_policy(&fixture);
+    fixture.machine.answer();
+    fixture
+        .run_until("said VM ready", || fixture.machine.shut_down())
+        .await
+        .unwrap();
+    assert_order(&fixture.journal, &["apply env", "said VM ready"]);
+    let scripts = fixture.machine.scripts();
+    assert!(scripts[0].contains("export TOKEN='placeholder'"));
+}
+
+#[tokio::test]
+async fn nothing_is_run_in_the_guest_without_variables() {
+    let fixture = Fixture::new(Fail::Nothing);
+    fixture.machine.answer();
+    fixture
+        .run_until("said VM ready", || fixture.machine.shut_down())
+        .await
+        .unwrap();
+    assert!(!fixture.journal.contains("apply env"));
+}
+
+#[tokio::test]
+async fn variables_that_cannot_be_set_end_the_run() {
+    let fixture = Fixture::new(Fail::Apply);
+    env_policy(&fixture);
+    fixture.machine.answer();
+    let error = fixture.run().await.unwrap_err();
+    assert!(matches!(error, RunError::GuestEnv(_)), "{error}");
+    assert!(!fixture.journal.contains("said VM ready"));
+    assert_order(&fixture.journal, &FULL_TEARDOWN);
+}
+
+#[tokio::test]
+async fn a_signal_interrupts_setting_the_variables() {
+    let fixture = Fixture::new(Fail::ApplyHangs);
+    env_policy(&fixture);
+    fixture.machine.answer();
+    let error = fixture
+        .run_until("apply env", || {
+            fixture.signal.send_replace(true);
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(error, RunError::Interrupted), "{error}");
+    assert_order(&fixture.journal, &FULL_TEARDOWN);
+}
+
 #[tokio::test]
 async fn a_dead_proxy_removes_the_vm() {
     let fixture = Fixture::new(Fail::Nothing);

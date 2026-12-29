@@ -194,6 +194,17 @@ value = "Bearer ${{cmd:gh auth token}}"   # or ${{env:GITHUB_TOKEN}}
 can still use the key for anything the API allows, and sees it if the API echoes it back. See
 [Injecting secrets](docs/policy.md#injecting-secrets).
 
+### Environment variables in the VM
+
+```toml
+[env]
+GITHUB_TOKEN = "placeholder"   # for tools that refuse to start without a key
+```
+
+`sour run` sets these in the VM's shells before it prints `sour: VM ready`. Everything in the VM can
+read them, so use [injection](#keeping-api-keys-out-of-the-vm) for real keys. See
+[Environment variables](docs/policy.md#environment-variables).
+
 ## Logs
 
 Each run has a folder in `~/Library/Application Support/sour/runs/`, named by its start time (UTC)

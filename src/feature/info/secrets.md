@@ -55,8 +55,8 @@ must be one line of printable ASCII.
   `sour: cannot inject: ...`. `sour policy check` does not test references.
 - The header is set on allowed HTTPS requests to the host, replacing one of the same name. It is
   never added to plain HTTP.
-- Tools that refuse to start without a key accept a placeholder in the VM, such as
-  `export GITHUB_TOKEN=placeholder`.
+- Tools that refuse to start without a key accept a placeholder in the VM. Set one in the policy,
+  as `GITHUB_TOKEN = "placeholder"` under `[env]`: `sour info policy`.
 - Values are never logged.
 
 ## Limits

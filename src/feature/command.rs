@@ -6,6 +6,7 @@ pub(crate) mod fake;
 use std::error::Error;
 use std::fmt;
 use std::io;
+use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
 /// What a finished program reported.
@@ -68,25 +69,39 @@ pub trait CommandRunner {
 #[derive(Debug, Default)]
 pub struct SystemRunner;
 
+/// Runs programs in a process group of their own, so a terminal's Ctrl-C does not reach them.
+/// For work that has to finish, such as removing a VM.
+#[derive(Debug, Default)]
+pub struct DetachedRunner;
+
 impl CommandRunner for SystemRunner {
     fn run(&self, program: &str, args: &[&str]) -> Result<CommandOutput, CommandError> {
-        let output = Command::new(program)
-            .args(args)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|source| match source.kind() {
-                io::ErrorKind::NotFound => CommandError::NotFound(program.to_owned()),
-                _ => CommandError::Io {
-                    program: program.to_owned(),
-                    source,
-                },
-            })?;
-        Ok(CommandOutput {
-            success: output.status.success(),
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        })
+        capture(Command::new(program).args(args), program)
     }
+}
+
+impl CommandRunner for DetachedRunner {
+    fn run(&self, program: &str, args: &[&str]) -> Result<CommandOutput, CommandError> {
+        capture(Command::new(program).args(args).process_group(0), program)
+    }
+}
+
+fn capture(command: &mut Command, program: &str) -> Result<CommandOutput, CommandError> {
+    let output = command
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|source| match source.kind() {
+            io::ErrorKind::NotFound => CommandError::NotFound(program.to_owned()),
+            _ => CommandError::Io {
+                program: program.to_owned(),
+                source,
+            },
+        })?;
+    Ok(CommandOutput {
+        success: output.status.success(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    })
 }
 
 #[cfg(test)]

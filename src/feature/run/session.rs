@@ -1,0 +1,159 @@
+//! What a run has created, so that all of it can be taken down again.
+
+use std::fs::File;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use tokio::task;
+use tokio::time;
+
+use crate::feature::command::CommandRunner;
+use crate::feature::proxy::mitmdump::any_loopback_port;
+use crate::feature::proxy::{Proxy, ProxyConfig, ProxyHandle};
+use crate::feature::run::RunError;
+use crate::feature::run::machine::{Machine, Network, Vm};
+use crate::feature::run::plan::Plan;
+use crate::feature::vm::{RunOptions, Vms};
+
+/// How long `tart run` gets to end after its VM was stopped.
+const EXIT_TIMEOUT: Duration = Duration::from_secs(30);
+
+pub(super) struct Session<'a, H, N, V> {
+    vms: Vms<'a>,
+    plan: &'a Plan,
+    proxy: Option<H>,
+    network: Option<N>,
+    vm: Option<V>,
+    /// Set before cloning, so a half-made clone is removed too.
+    cloned: bool,
+}
+
+impl<'a, H: ProxyHandle, N: Network, V: Vm> Session<'a, H, N, V> {
+    pub(super) fn new(runner: &'a dyn CommandRunner, plan: &'a Plan) -> Self {
+        Self {
+            vms: Vms::new(runner),
+            plan,
+            proxy: None,
+            network: None,
+            vm: None,
+            cloned: false,
+        }
+    }
+
+    /// Creates the proxy, the VM and its network, then waits for the first of them to end.
+    pub(super) async fn supervise<P, M>(&mut self, proxy: &P, machine: &M) -> Result<(), RunError>
+    where
+        P: Proxy<Handle = H>,
+        M: Machine<Network = N, Vm = V>,
+    {
+        let listen = self.start_proxy(proxy).await?;
+        self.cloned = true;
+        self.vms.clone_vm(&self.plan.image, self.plan.vm.name())?;
+        // Lets a signal that arrived while cloning stop the run before the VM starts.
+        task::yield_now().await;
+        self.boot(machine, listen)?;
+        self.wait().await
+    }
+
+    async fn start_proxy<P: Proxy<Handle = H>>(
+        &mut self,
+        proxy: &P,
+    ) -> Result<SocketAddr, RunError> {
+        let handle = proxy
+            .start(ProxyConfig {
+                listen: any_loopback_port(),
+                policy: self.plan.policy.clone(),
+                log_path: self.plan.log_path(),
+                data_dir: self.plan.data_dir.clone(),
+            })
+            .await?;
+        let listen = handle.listen_addr();
+        self.proxy = Some(handle);
+        Ok(listen)
+    }
+
+    fn boot<M: Machine<Network = N, Vm = V>>(
+        &mut self,
+        machine: &M,
+        proxy: SocketAddr,
+    ) -> Result<(), RunError> {
+        let (network, link) = machine.network(proxy)?;
+        self.network = Some(network);
+        let mut options = RunOptions::new(self.plan.vm.name().clone(), link);
+        options.display = self.plan.display;
+        options.output = Some(File::create(self.tart_log()).map_err(RunError::Start)?);
+        self.vm = Some(machine.boot(options).map_err(RunError::Start)?);
+        Ok(())
+    }
+
+    async fn wait(&mut self) -> Result<(), RunError> {
+        let (Some(proxy), Some(network), Some(vm)) =
+            (&mut self.proxy, &mut self.network, &mut self.vm)
+        else {
+            return Ok(());
+        };
+        let log = self.plan.run_dir.join("tart.log");
+        tokio::select! {
+            // A VM that shut down takes its link with it, so it is looked at first.
+            biased;
+            exit = vm.wait() => exit.map_err(|status| vm_error(&status, &log)),
+            status = proxy.wait_exit() => Err(RunError::ProxyDied(status)),
+            reason = network.wait_failure() => Err(RunError::NetworkDied(reason)),
+        }
+    }
+
+    fn tart_log(&self) -> PathBuf {
+        self.plan.run_dir.join("tart.log")
+    }
+
+    /// Stops the VM, deletes it, stops the proxy and says where the log is.
+    pub(super) async fn teardown(mut self) -> Result<(), RunError> {
+        let removed = self.remove_vm().await;
+        if let Some(proxy) = self.proxy.take() {
+            proxy.stop().await;
+            eprintln!("sour: log kept at {}", self.plan.log_path().display());
+        }
+        // Only now, so the VM never loses its link while it is still meant to have one.
+        drop(self.network.take());
+        removed
+    }
+
+    async fn remove_vm(&mut self) -> Result<(), RunError> {
+        if !self.cloned {
+            return Ok(());
+        }
+        let name = self.plan.vm.name();
+        let stopped = self.vms.stop(name);
+        if let Some(mut vm) = self.vm.take()
+            && time::timeout(EXIT_TIMEOUT, vm.wait()).await.is_err()
+        {
+            vm.kill();
+        }
+        let name = name.as_str();
+        let removed = if self.plan.keep_vm {
+            eprintln!("sour: kept the VM {name}; delete it with `tart delete {name}`");
+            stopped
+        } else {
+            // Deleting is what matters; a failed stop counts only if the VM survives it.
+            self.vms
+                .delete(&self.plan.vm)
+                .or_else(|error| stopped.and(Err(error)))
+        };
+        removed.map_err(|error| RunError::Leftover {
+            name: name.to_owned(),
+            reason: error.to_string(),
+        })
+    }
+}
+
+/// Adds what `tart` said, such as that two VMs are already running.
+fn vm_error(status: &str, log: &Path) -> RunError {
+    let output = std::fs::read_to_string(log).unwrap_or_default();
+    let reason = output
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .map_or_else(|| status.to_owned(), |line| line.trim().to_owned());
+    RunError::Vm(reason)
+}

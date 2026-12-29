@@ -1,3 +1,4 @@
+use std::fs::File;
 use std::io;
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::net::UnixDatagram;
@@ -26,6 +27,8 @@ pub struct RunOptions {
     name: VmName,
     network: UnixDatagram,
     pub display: Display,
+    /// Where `tart`'s output goes. Without it, the output is inherited.
+    pub output: Option<File>,
 }
 
 impl RunOptions {
@@ -35,6 +38,7 @@ impl RunOptions {
             name,
             network,
             display: Display::default(),
+            output: None,
         }
     }
 
@@ -55,9 +59,12 @@ impl RunOptions {
 
     /// Starts `program`, normally `tart`, in its own process group so that a terminal's Ctrl-C
     /// reaches only `sour`. The parent's copy of the guest socket is closed on return.
-    pub fn spawn(self, program: &Path) -> io::Result<Child> {
+    pub fn spawn(mut self, program: &Path) -> io::Result<Child> {
         let socket = self.network.as_raw_fd();
         let mut command = Command::new(program);
+        if let Some(output) = self.output.take() {
+            command.stdout(output.try_clone()?).stderr(output);
+        }
         command
             .args(self.args())
             .stdin(Stdio::null())
@@ -73,8 +80,8 @@ impl RunOptions {
 
 /// Holds [`NETWORK_FD`] if it is free. Otherwise `spawn` could put its own error-reporting pipe
 /// there, which the `dup2` in the child would overwrite.
-fn reserve_network_fd() -> io::Result<Option<std::fs::File>> {
-    let file = std::fs::File::open("/dev/null")?;
+fn reserve_network_fd() -> io::Result<Option<File>> {
+    let file = File::open("/dev/null")?;
     Ok((file.as_raw_fd() == NETWORK_FD).then_some(file))
 }
 

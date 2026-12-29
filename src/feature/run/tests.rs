@@ -1,0 +1,221 @@
+//! The run flow against a fake proxy, command runner and machine, which all write to one journal.
+
+mod fakes;
+
+use std::fs;
+
+use tokio::sync::watch;
+use tokio::task;
+
+use super::*;
+use fakes::{Fail, Journal, TestMachine, TestProxy, TestRunner};
+
+struct Fixture {
+    dir: tempfile::TempDir,
+    journal: Journal,
+    runner: TestRunner,
+    proxy: TestProxy,
+    machine: TestMachine,
+    signal: watch::Sender<bool>,
+    request: RunRequest,
+}
+
+impl Fixture {
+    fn new(fail: Fail) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = dir.path().join("policy.toml");
+        fs::write(&policy, "version = 1\n").unwrap();
+        let journal = Journal::default();
+        Self {
+            runner: TestRunner::new(&journal, fail),
+            proxy: TestProxy::new(&journal, fail),
+            machine: TestMachine::new(&journal, fail),
+            signal: watch::Sender::new(false),
+            request: RunRequest {
+                policy,
+                image: "gold".to_owned(),
+                headless: true,
+                keep_vm: false,
+                remove_leftovers: false,
+            },
+            journal,
+            dir,
+        }
+    }
+
+    async fn run(&self) -> Result<(), RunError> {
+        let env = Env {
+            runner: &self.runner,
+            proxy: &self.proxy,
+            machine: &self.machine,
+            platform: Platform::new("macos", "aarch64"),
+            data_dir: Some(self.dir.path().join("data")),
+        };
+        let signals = Signals::from_channel(self.signal.subscribe());
+        execute(&env, &self.request, signals).await
+    }
+
+    /// Runs, and calls `event` once the VM is up.
+    async fn run_until_booted(&self, event: impl FnOnce()) -> Result<(), RunError> {
+        let trigger = async {
+            while !self.journal.contains("tart run") {
+                task::yield_now().await;
+            }
+            event();
+        };
+        tokio::join!(self.run(), trigger).0
+    }
+}
+
+const FULL_TEARDOWN: [&str; 3] = ["tart stop", "tart delete", "proxy stopped"];
+
+fn assert_order(journal: &Journal, expected: &[&str]) {
+    let events = journal.events();
+    let mut rest = events.iter();
+    for event in expected {
+        assert!(
+            rest.any(|found| found == event),
+            "{event:?} is missing or out of order in {events:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn runs_in_order_and_cleans_up_after_a_shutdown() {
+    let fixture = Fixture::new(Fail::Nothing);
+    fixture
+        .run_until_booted(|| fixture.machine.shut_down())
+        .await
+        .unwrap();
+    assert_order(
+        &fixture.journal,
+        &[
+            "proxy ready",
+            "tart clone",
+            "network",
+            "tart run",
+            "tart stop",
+            "tart delete",
+            "proxy stopped",
+        ],
+    );
+}
+
+#[tokio::test]
+async fn a_dead_proxy_removes_the_vm() {
+    let fixture = Fixture::new(Fail::Nothing);
+    let error = fixture
+        .run_until_booted(|| fixture.proxy.crash())
+        .await
+        .unwrap_err();
+    assert!(matches!(error, RunError::ProxyDied(_)), "{error}");
+    assert_order(&fixture.journal, &FULL_TEARDOWN);
+}
+
+#[tokio::test]
+async fn a_failed_network_removes_the_vm() {
+    let fixture = Fixture::new(Fail::Nothing);
+    let error = fixture
+        .run_until_booted(|| fixture.machine.break_network())
+        .await
+        .unwrap_err();
+    assert!(matches!(error, RunError::NetworkDied(_)), "{error}");
+    assert_order(&fixture.journal, &FULL_TEARDOWN);
+}
+
+#[tokio::test]
+async fn a_signal_removes_the_vm() {
+    let fixture = Fixture::new(Fail::Nothing);
+    let error = fixture
+        .run_until_booted(|| {
+            fixture.signal.send_replace(true);
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(error, RunError::Interrupted), "{error}");
+    assert_order(&fixture.journal, &FULL_TEARDOWN);
+}
+
+#[tokio::test]
+async fn a_signal_before_the_vm_boots_stops_the_run() {
+    let fixture = Fixture::new(Fail::Nothing);
+    fixture.runner.signal_on_clone(&fixture.signal);
+    let error = fixture.run().await.unwrap_err();
+    assert!(matches!(error, RunError::Interrupted), "{error}");
+    assert!(!fixture.journal.contains("tart run"));
+    assert_order(&fixture.journal, &FULL_TEARDOWN);
+}
+
+#[tokio::test]
+async fn each_failure_tears_down_what_exists() {
+    let cases: [(Fail, &[&str], &[&str]); 6] = [
+        (
+            Fail::Checks,
+            &[],
+            &["proxy ready", "tart clone", "tart delete"],
+        ),
+        (Fail::Proxy, &[], &["tart clone", "tart run", "tart delete"]),
+        (Fail::Clone, &FULL_TEARDOWN, &["network", "tart run"]),
+        (Fail::Network, &FULL_TEARDOWN, &["tart run"]),
+        (Fail::Spawn, &FULL_TEARDOWN, &[]),
+        (Fail::VmExit, &FULL_TEARDOWN, &[]),
+    ];
+    for (fail, expected, absent) in cases {
+        let fixture = Fixture::new(fail);
+        assert!(fixture.run().await.is_err(), "{fail:?}");
+        assert_order(&fixture.journal, expected);
+        for event in absent {
+            assert!(!fixture.journal.contains(event), "{fail:?}: {event}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_bad_policy_creates_nothing() {
+    let fixture = Fixture::new(Fail::Nothing);
+    fs::write(&fixture.request.policy, "nope").unwrap();
+    assert!(matches!(fixture.run().await, Err(RunError::Policy(_))));
+    assert!(!fixture.journal.contains("proxy ready"));
+    assert!(!fixture.journal.contains("tart clone"));
+}
+
+#[tokio::test]
+async fn keep_vm_stops_but_does_not_delete() {
+    let mut fixture = Fixture::new(Fail::Nothing);
+    fixture.request.keep_vm = true;
+    fixture
+        .run_until_booted(|| fixture.machine.shut_down())
+        .await
+        .unwrap();
+    assert!(fixture.journal.contains("tart stop"));
+    assert!(!fixture.journal.contains("tart delete"));
+}
+
+#[tokio::test]
+async fn a_vm_that_cannot_be_deleted_is_named() {
+    let fixture = Fixture::new(Fail::Delete);
+    let error = fixture
+        .run_until_booted(|| fixture.machine.shut_down())
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("tart delete sour-run-"),
+        "{error}"
+    );
+    assert!(fixture.journal.contains("proxy stopped"));
+}
+
+#[tokio::test]
+async fn leftovers_are_removed_only_when_asked() {
+    for remove in [false, true] {
+        let mut fixture = Fixture::new(Fail::Checks);
+        fixture.runner = TestRunner::with_leftover(&fixture.journal);
+        fixture.request.remove_leftovers = remove;
+        fixture
+            .run_until_booted(|| fixture.machine.shut_down())
+            .await
+            .unwrap();
+        let deletes = fixture.journal.count("tart delete");
+        assert_eq!(deletes, if remove { 2 } else { 1 });
+    }
+}

@@ -68,6 +68,22 @@ least two labels, so `*.com` is rejected. IP addresses are denied unless listed;
 a name rule never covers an address. Matching is on the text of the request
 only: no name is resolved.
 
+## Addresses on the host and local network
+
+The proxy runs on your Mac, so the policy addon also checks where a name leads. A
+name that resolves to a loopback, link-local, private or otherwise non-public
+address is denied unless that address is itself listed for the port:
+
+```toml
+[[allow]]
+host = "registry.internal.example"
+
+[[allow]]
+host = "10.1.2.3" # where the name above points
+```
+
+This does not recognize your Mac's own public addresses, if it has any.
+
 ## Compiled policy
 
 `sour` compiles the TOML into JSON, and proxy backends read only the JSON.

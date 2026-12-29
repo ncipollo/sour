@@ -13,6 +13,22 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --all-features
 
+  addon:
+    name: addon tests
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The minimum `sour doctor` accepts, and the version tested by hand.
+        mitmproxy: ["12.0.0", "12.3.2"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install mitmproxy==${{ matrix.mitmproxy }} pytest==9.2.0
+      - run: pytest addon/tests
+
   lint:
     name: cargo clippy
     runs-on: ubuntu-latest

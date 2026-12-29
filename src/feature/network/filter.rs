@@ -61,8 +61,14 @@ fn arp(packet: &[u8]) -> Option<Accepted> {
     (ethernet_ipv4 && matches!(operation, 1 | 2) && target == GATEWAY).then_some(Accepted::Arp)
 }
 
+/// Whether the header has no options and the packet is not a fragment.
+fn is_plain(packet: &[u8]) -> Option<bool> {
+    let fragment = read_u16(packet, 6)? & FRAGMENT_BITS != 0;
+    Some(*packet.first()? == IPV4_WITHOUT_OPTIONS && !fragment)
+}
+
 fn ipv4(packet: &[u8]) -> Option<Accepted> {
-    if *packet.first()? != IPV4_WITHOUT_OPTIONS || read_u16(packet, 6)? & FRAGMENT_BITS != 0 {
+    if !is_plain(packet)? {
         return None;
     }
     // Shorter than the frame is fine: ethernet pads small packets.

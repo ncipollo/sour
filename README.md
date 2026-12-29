@@ -28,11 +28,31 @@ No root, `sudo` rule or firewall change is needed.
 
 ## Install
 
+### From a release
+
+Download the archive and its checksum from the
+[latest release](https://github.com/ncipollo/sour/releases/latest), then:
+
+```sh
+shasum -a 256 -c sour-aarch64-apple-darwin.tar.gz.sha256
+tar -xzf sour-aarch64-apple-darwin.tar.gz
+xattr -d com.apple.quarantine sour 2>/dev/null   # see below
+mv sour /usr/local/bin/                          # or anywhere on your PATH
+```
+
+The binary is not signed or notarized with an Apple developer identity, so macOS blocks a copy
+downloaded with a browser until its quarantine attribute is removed. Do that only after the
+checksum matches.
+
+### With Cargo
+
 With a [Rust toolchain](https://rustup.rs):
 
 ```sh
 cargo install --git https://github.com/ncipollo/sour
 ```
+
+`sour` is not on crates.io; the `sour` crate there is an unrelated project.
 
 ## Quick start
 
@@ -184,6 +204,11 @@ Changing the guest's proxy settings removes its access rather than widening it.
 - The proxy does not recognize your Mac's own public addresses, if it has any.
 - Other programs running on your Mac can connect to the proxy while a run is active.
 - Golden images are built locally and must not be redistributed.
+
+## Releasing
+
+A release is built when a version tag is pushed, and the tag has to equal the version in
+`Cargo.toml`. Later versions are bumped with [sheepit](https://github.com/ncipollo/sheepit).
 
 ## License
 

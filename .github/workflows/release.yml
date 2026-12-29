@@ -1,0 +1,48 @@
+name: release
+on:
+  push:
+    tags:
+      - '*'
+
+permissions:
+  contents: write
+
+env:
+  TARGET: aarch64-apple-darwin
+
+jobs:
+  release:
+    name: publish release
+    # `sour` only runs on Apple silicon; the macOS runners are arm64.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: check that the tag is the crate version
+        run: grep -qxF "version = \"$GITHUB_REF_NAME\"" Cargo.toml
+
+      - name: test
+        run: cargo test --locked --target "$TARGET"
+
+      - name: build release binary
+        run: cargo build --locked --release --target "$TARGET"
+
+      # Only this project's binary and license go in: never Tart, mitmproxy or a VM image.
+      - name: package
+        run: |
+          mkdir dist
+          cp "target/$TARGET/release/sour" LICENSE dist/
+          cd dist
+          tar -czf "sour-$TARGET.tar.gz" sour LICENSE
+          shasum -a 256 "sour-$TARGET.tar.gz" > "sour-$TARGET.tar.gz.sha256"
+
+      - name: publish immutable release
+        uses: ncipollo/release-action@v1.21.0
+        with:
+          artifacts: dist/sour-${{ env.TARGET }}.tar.gz,dist/sour-${{ env.TARGET }}.tar.gz.sha256
+          artifactErrorsFailBuild: 'true'
+          generateReleaseNotes: 'true'
+          immutableCreate: 'true'

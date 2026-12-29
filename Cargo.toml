@@ -1,5 +1,7 @@
 [package]
 name = "sour"
+# The name is taken on crates.io by an unrelated crate.
+publish = false
 description = "Secure, disposable macOS VMs with a security policy over network access."
 edition = "2024"
 license = "MIT"

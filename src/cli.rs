@@ -7,12 +7,11 @@ pub mod policy;
 pub mod router;
 pub mod run;
 
+use std::fmt::Display;
 use std::process::ExitCode;
 
-use crate::feature::stub::NotImplemented;
-
 /// Converts a command result into an exit code, printing a one-line error on failure.
-pub(crate) fn report(result: Result<(), NotImplemented>) -> ExitCode {
+pub(crate) fn report<E: Display>(result: Result<(), E>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

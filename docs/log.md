@@ -18,6 +18,9 @@ line has `ts` (UTC, ISO 8601) and `event`.
   it is allowed, and one for the request, written when the response ends.
 - `status` and `bytes` are null for a `CONNECT`, and when no response arrived.
   `bytes` is also null for a streamed response without a `content-length`.
+- `tls_failed` is written when a client rejects the proxy's certificate during the
+  handshake. A client that checks it only afterwards, as some `curl` builds do,
+  still fails, but leaves only the `CONNECT` line.
 - `rule` is the policy `host` that matched, normalized.
 - Bodies, headers, cookies and `Authorization` values are never logged. Paths and
   hostnames are, so a secret placed in either one will appear.

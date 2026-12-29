@@ -206,6 +206,15 @@ def test_a_client_that_does_not_trust_the_ca_fails(proxy):
     result = proxy.curl(f"https://127.0.0.1:{secure.port}/", trust_proxy=False)
     assert result.returncode != 0 and "certificate" in result.stderr
     assert secure.requests == []
+
+
+def test_a_rejected_handshake_is_logged(proxy):
+    _, secure, _ = proxy.servers
+    # Python rejects the certificate during the handshake. Some curl builds check it afterwards,
+    # which the proxy cannot tell apart from a client that simply hangs up.
+    with tunnel_to(proxy, secure.port) as sock, pytest.raises(ssl.SSLCertVerificationError):
+        ssl.create_default_context().wrap_socket(sock, server_hostname="127.0.0.1")
+    assert secure.requests == []
     deadline = time.monotonic() + 5
     while not any(e["event"] == "tls_failed" for e in proxy.events()):
         assert time.monotonic() < deadline

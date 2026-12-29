@@ -23,6 +23,8 @@ pub(super) fn build(listen: SocketAddr, files: &RunFiles) -> Vec<OsString> {
         // Do not contact a server before the addon has allowed the request.
         "connection_strategy=lazy".into(),
         "rawtcp=false".into(),
+        // The built-in certificate download site would answer whatever the policy says.
+        "onboarding=false".into(),
         // Keeps request URLs, which can carry secrets, out of the captured output.
         "flow_detail=0".into(),
     ];
@@ -47,7 +49,7 @@ mod tests {
     fn files() -> RunFiles {
         RunFiles {
             config_dir: "/data/mitmproxy".into(),
-            addon: "/data/addon/sour_policy.py".into(),
+            addon: "/run/sour_policy.py".into(),
             policy: "/run/policy.compiled.json".into(),
             log: "/run/requests.jsonl".into(),
             output: "/run/mitmdump.log".into(),
@@ -64,7 +66,7 @@ mod tests {
             "--listen-port",
             "0",
             "--scripts",
-            "/data/addon/sour_policy.py",
+            "/run/sour_policy.py",
             "--set",
             "confdir=/data/mitmproxy",
             "--set",
@@ -77,6 +79,8 @@ mod tests {
             "connection_strategy=lazy",
             "--set",
             "rawtcp=false",
+            "--set",
+            "onboarding=false",
             "--set",
             "flow_detail=0",
         ];

@@ -28,11 +28,6 @@ impl RunFiles {
         let config_dir = data_dir::proxy_config_dir(&config.data_dir);
         private_dir(&config_dir)?;
         reject_config_files(&config_dir)?;
-        let addon_dir = config.data_dir.join("addon");
-        private_dir(&addon_dir)?;
-        let addon = addon_dir.join("sour_policy.py");
-        replace_file(&addon, ADDON.as_bytes())?;
-
         let run_dir = match config.log_path.parent() {
             Some(parent) if !parent.as_os_str().is_empty() => parent,
             _ => Path::new("."),
@@ -42,6 +37,10 @@ impl RunFiles {
             .mode(0o700)
             .create(run_dir)
             .map_err(|source| io_error(run_dir, source))?;
+        // mitmproxy reloads a script whose file changes, and enforces nothing while it does. Each
+        // run gets its own copy, which no other run touches.
+        let addon = run_dir.join("sour_policy.py");
+        replace_file(&addon, ADDON.as_bytes())?;
         let policy = run_dir.join("policy.compiled.json");
         let json =
             serde_json::to_vec(&config.policy).map_err(|error| io_error(&policy, error.into()))?;

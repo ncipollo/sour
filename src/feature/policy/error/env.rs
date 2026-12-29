@@ -1,0 +1,31 @@
+use std::fmt;
+
+/// Why an `[env]` entry is unusable.
+#[derive(Debug)]
+pub enum EnvError {
+    InvalidName(String),
+    ReservedName(String),
+    InvalidValue(String),
+    Reference(String),
+}
+
+impl fmt::Display for EnvError {
+    // User-supplied text is debug-formatted so that the message stays on one line.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidName(name) => {
+                write!(f, "invalid environment variable name {name:?}")
+            }
+            Self::ReservedName(name) => {
+                write!(f, "the environment variable {name} is set by sour")
+            }
+            Self::InvalidValue(name) => {
+                write!(f, "the value of {name} has a control character")
+            }
+            Self::Reference(name) => write!(
+                f,
+                "the value of {name} has a `${{{{` reference; `[env]` values are literal"
+            ),
+        }
+    }
+}

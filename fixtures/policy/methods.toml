@@ -1,0 +1,32 @@
+version = 1
+
+[[allow]]
+host = "api.example.com"
+methods = ["get", "HEAD"]
+
+[[allow]]
+host = "api.example.com"
+methods = ["POST"]
+ports = [8443]
+
+[[allow]]
+host = "*.example.org"
+
+[[allow]]
+host = "readonly.example.net"
+methods = ["GET"]
+
+[[allow]]
+host = "writes.example.net"
+
+[[deny]]
+host = "*.example.org"
+methods = ["DELETE"]
+
+[[deny]]
+host = "readonly.example.net"
+methods = ["GET"]
+
+[[deny]]
+host = "writes.example.net"
+methods = ["POST", "PUT"]

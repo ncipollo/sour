@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use clap::{Args, Subcommand};
 
 use crate::cli::report;
-use crate::feature::policy::{self, PolicyError, Target};
+use crate::feature::policy::{self, Access, PolicyError, Target};
 
 #[derive(Args)]
 pub struct PolicyArgs {
@@ -21,16 +21,21 @@ enum PolicyCommand {
         /// Also print whether this destination is allowed, as host or host:port (default 443).
         #[arg(long)]
         host: Option<String>,
+        /// Ask about this method. Without it: whether any method could be allowed.
+        #[arg(long, requires = "host")]
+        method: Option<String>,
     },
 }
 
 pub fn run(args: PolicyArgs) -> ExitCode {
     match args.command {
-        PolicyCommand::Check { file, host } => report(check(&file, host.as_deref())),
+        PolicyCommand::Check { file, host, method } => {
+            report(check(&file, host.as_deref(), method.as_deref()))
+        }
     }
 }
 
-fn check(file: &Path, host: Option<&str>) -> Result<(), PolicyError> {
+fn check(file: &Path, host: Option<&str>, method: Option<&str>) -> Result<(), PolicyError> {
     let compiled = policy::compile(&policy::load(file)?)?;
     let Some(host) = host else {
         println!(
@@ -42,7 +47,11 @@ fn check(file: &Path, host: Option<&str>) -> Result<(), PolicyError> {
         return Ok(());
     };
     let target: Target = host.parse()?;
-    let allowed = compiled.matching_rule(&target.host, target.port).is_some();
+    let mut access = Access::new(&target.host, target.port);
+    if let Some(method) = method {
+        access = access.with_method(method)?;
+    }
+    let allowed = compiled.matching_rule(&access).is_some();
     println!("{}", if allowed { "allow" } else { "deny" });
     Ok(())
 }

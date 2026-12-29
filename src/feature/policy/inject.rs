@@ -2,8 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::feature::policy::InjectError;
 use crate::feature::policy::compile::compile_host;
 use crate::feature::policy::host::Host;
+use crate::feature::policy::token::is_token;
 use crate::feature::policy::{CompiledRule, Injection, MatchKind, PolicyError};
 
 /// Headers that frame the message or choose its destination, besides any `Proxy-*`.
@@ -38,10 +40,11 @@ pub(super) fn compile_injections(
             .iter()
             .any(|seen| seen.host == next.host && seen.header.eq_ignore_ascii_case(&next.header));
         if duplicate {
-            return Err(PolicyError::DuplicateInjection {
+            return Err(InjectError::Duplicate {
                 host: next.host,
                 header: next.header,
-            });
+            }
+            .into());
         }
         compiled.push(next);
     }
@@ -62,23 +65,22 @@ fn compile_injection(
 fn compile_exact_host(pattern: &str, allow: &[CompiledRule]) -> Result<String, PolicyError> {
     let (kind, host) = compile_host(pattern)?;
     if kind == MatchKind::Subdomain {
-        return Err(PolicyError::InjectWildcard(pattern.to_owned()));
+        return Err(InjectError::Wildcard(pattern.to_owned()).into());
     }
     let allowed = Host::parse(&host).is_some_and(|host| allow.iter().any(|r| r.covers(&host)));
     if !allowed {
-        return Err(PolicyError::InjectNotAllowed(host));
+        return Err(InjectError::NotAllowed(host).into());
     }
     Ok(host)
 }
 
 fn compile_header(header: &str) -> Result<String, PolicyError> {
-    let is_token = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
-    if header.is_empty() || !header.bytes().all(is_token) {
-        return Err(PolicyError::InvalidHeader(header.to_owned()));
+    if !is_token(header) {
+        return Err(InjectError::InvalidHeader(header.to_owned()).into());
     }
     let lower = header.to_ascii_lowercase();
     if lower.starts_with("proxy-") || RESERVED_HEADERS.contains(&lower.as_str()) {
-        return Err(PolicyError::ReservedHeader(header.to_owned()));
+        return Err(InjectError::ReservedHeader(header.to_owned()).into());
     }
     Ok(header.to_owned())
 }
@@ -86,6 +88,7 @@ fn compile_header(header: &str) -> Result<String, PolicyError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::feature::policy::InjectError;
     use crate::feature::policy::{CompiledPolicy, compile, parse};
 
     fn compile_with(injections: &[(&str, &str)]) -> Result<CompiledPolicy, PolicyError> {
@@ -144,7 +147,10 @@ mod tests {
             ("API.example.com", "authorization"),
         ])
         .unwrap_err();
-        assert!(matches!(error, PolicyError::DuplicateInjection { .. }));
+        assert!(matches!(
+            error,
+            PolicyError::Inject(InjectError::Duplicate { .. })
+        ));
     }
 
     #[test]

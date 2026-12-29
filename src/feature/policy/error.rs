@@ -1,7 +1,15 @@
+mod env;
+mod inject;
+mod rule;
+
 use std::error::Error;
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
+
+pub use env::EnvError;
+pub use inject::InjectError;
+pub use rule::RuleError;
 
 /// Why a policy file or a destination could not be used.
 #[derive(Debug)]
@@ -10,21 +18,10 @@ pub enum PolicyError {
     Syntax { line: usize, message: String },
     MissingVersion,
     UnsupportedVersion(String),
-    EmptyHost,
-    InvalidHost(String),
-    InvalidWildcard(String),
-    NoPorts(String),
-    InvalidPort { host: String, port: i64 },
     InvalidTarget(String),
-    InjectWildcard(String),
-    InjectNotAllowed(String),
-    InvalidHeader(String),
-    ReservedHeader(String),
-    DuplicateInjection { host: String, header: String },
-    InvalidEnvName(String),
-    ReservedEnvName(String),
-    InvalidEnvValue(String),
-    EnvReference(String),
+    Rule(RuleError),
+    Inject(InjectError),
+    Env(EnvError),
 }
 
 impl fmt::Display for PolicyError {
@@ -37,44 +34,31 @@ impl fmt::Display for PolicyError {
             Self::UnsupportedVersion(found) => {
                 write!(f, "unsupported policy version {found}; this build reads 1")
             }
-            Self::EmptyHost => write!(f, "policy has an empty host"),
-            Self::InvalidHost(host) => write!(f, "invalid host {host:?}"),
-            Self::InvalidWildcard(host) => write!(
-                f,
-                "malformed wildcard {host:?}; only `*.` before a name of two or more labels is allowed"
-            ),
-            Self::NoPorts(host) => write!(f, "host {host:?} has an empty `ports` list"),
-            Self::InvalidPort { host, port } => {
-                write!(f, "invalid port {port} for host {host:?}; use 1-65535")
-            }
             Self::InvalidTarget(target) => {
                 write!(f, "invalid destination {target:?}; use host or host:port")
             }
-            Self::InjectWildcard(host) => {
-                write!(f, "cannot inject into {host:?}; name one exact host")
-            }
-            Self::InjectNotAllowed(host) => {
-                write!(f, "cannot inject into {host:?}; no `allow` rule covers it")
-            }
-            Self::InvalidHeader(header) => write!(f, "invalid header name {header:?}"),
-            Self::ReservedHeader(header) => write!(f, "the header {header:?} cannot be injected"),
-            Self::DuplicateInjection { host, header } => {
-                write!(f, "header {header:?} is injected twice for {host:?}")
-            }
-            Self::InvalidEnvName(name) => {
-                write!(f, "invalid environment variable name {name:?}")
-            }
-            Self::ReservedEnvName(name) => {
-                write!(f, "the environment variable {name} is set by sour")
-            }
-            Self::InvalidEnvValue(name) => {
-                write!(f, "the value of {name} has a control character")
-            }
-            Self::EnvReference(name) => write!(
-                f,
-                "the value of {name} has a `${{{{` reference; `[env]` values are literal"
-            ),
+            Self::Rule(error) => error.fmt(f),
+            Self::Inject(error) => error.fmt(f),
+            Self::Env(error) => error.fmt(f),
         }
+    }
+}
+
+impl From<RuleError> for PolicyError {
+    fn from(error: RuleError) -> Self {
+        Self::Rule(error)
+    }
+}
+
+impl From<InjectError> for PolicyError {
+    fn from(error: InjectError) -> Self {
+        Self::Inject(error)
+    }
+}
+
+impl From<EnvError> for PolicyError {
+    fn from(error: EnvError) -> Self {
+        Self::Env(error)
     }
 }
 

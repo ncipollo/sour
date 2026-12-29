@@ -133,6 +133,30 @@ def test_a_deny_beats_an_allow(addon):
     assert events(addon)[-1]["reason"] == "denied by policy"
 
 
+def test_only_the_listed_methods_get_through_and_get_the_header(addon):
+    addon.policy = Policy(compiled(("ip", "203.0.113.7", [443], ["GET"])))
+    addon.headers = [(ipaddress.ip_address("203.0.113.7"), "X-Key", "hunter2")]
+    connect = request_to("203.0.113.7", 443, method="CONNECT")
+    assert run(addon.http_connect, connect).response is None
+
+    post = secure_request(method="POST")
+    run(addon.requestheaders, post)
+    run(addon.request, post)
+    assert post.response.status_code == 403
+    assert "x-key" not in post.request.headers
+    assert events(addon)[-1]["reason"] == "method not in policy"
+
+    get = run(addon.requestheaders, secure_request())
+    assert get.response is None and get.request.headers["x-key"] == "hunter2"
+
+
+def test_a_method_that_only_uppercases_to_a_listed_one_is_denied(addon):
+    addon.policy = Policy(compiled(("ip", "203.0.113.7", [80], ["POST"])))
+    flow = request_to("203.0.113.7")
+    flow.request.data.method = "po\u017ft".encode()
+    assert run(addon.requestheaders, flow).response.status_code == 403
+
+
 def test_outbound_connections_outside_the_policy_are_refused(addon):
     flow = tflow.tflow()
     data = type("Data", (), {"server": flow.server_conn})()

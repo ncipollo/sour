@@ -1,0 +1,21 @@
+[
+  { "host": "api.example.com", "port": 443, "method": "GET", "allowed": true },
+  { "host": "api.example.com", "port": 443, "method": "get", "allowed": true },
+  { "host": "api.example.com", "port": 443, "method": "HEAD", "allowed": true },
+  { "host": "api.example.com", "port": 443, "method": "POST", "allowed": false },
+  { "host": "api.example.com", "port": 443, "method": "OPTIONS", "allowed": false },
+  { "host": "api.example.com", "port": 443, "allowed": true },
+  { "host": "api.example.com", "port": 443, "method": "CONNECT", "allowed": true },
+  { "host": "api.example.com", "port": 8443, "method": "POST", "allowed": true },
+  { "host": "api.example.com", "port": 8443, "method": "GET", "allowed": false },
+  { "host": "a.example.org", "port": 443, "method": "POST", "allowed": true },
+  { "host": "a.example.org", "port": 443, "method": "DELETE", "allowed": false },
+  { "host": "a.example.org", "port": 443, "allowed": true },
+  { "host": "readonly.example.net", "port": 443, "method": "GET", "allowed": false },
+  { "host": "readonly.example.net", "port": 443, "method": "POST", "allowed": false },
+  { "host": "readonly.example.net", "port": 443, "allowed": false },
+  { "host": "writes.example.net", "port": 443, "method": "GET", "allowed": true },
+  { "host": "writes.example.net", "port": 443, "method": "POST", "allowed": false },
+  { "host": "writes.example.net", "port": 443, "method": "put", "allowed": false },
+  { "host": "writes.example.net", "port": 443, "allowed": true }
+]

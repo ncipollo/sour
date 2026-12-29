@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "allow": [
+    { "match": "exact", "host": "api.example.com", "ports": [443], "methods": ["GET", "HEAD"] },
+    { "match": "exact", "host": "api.example.com", "ports": [8443], "methods": ["POST"] },
+    { "match": "subdomain", "host": "example.org", "ports": [443], "methods": null },
+    { "match": "exact", "host": "readonly.example.net", "ports": [443], "methods": ["GET"] },
+    { "match": "exact", "host": "writes.example.net", "ports": [443], "methods": null }
+  ],
+  "deny": [
+    { "match": "subdomain", "host": "example.org", "ports": null, "methods": ["DELETE"] },
+    { "match": "exact", "host": "readonly.example.net", "ports": null, "methods": ["GET"] },
+    { "match": "exact", "host": "writes.example.net", "ports": null, "methods": ["POST", "PUT"] }
+  ],
+  "inject": []
+}

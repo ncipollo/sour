@@ -1,0 +1,8 @@
+version = 1
+include = ["include/github.toml", "include/deny.toml"]
+
+[[allow]]
+host = "example.com"
+
+[env]
+A = "1"

@@ -202,6 +202,9 @@ A matching `deny` rule always beats an `allow` rule. Either kind takes `methods`
 `["GET", "HEAD"]`, to cover only [those HTTP methods](docs/policy.md#methods), and `paths`, such
 as `["/v1/*"]`, to cover only [those URL paths](docs/policy.md#paths).
 
+A policy can be [split into files](docs/policy.md#splitting-a-policy) with
+`include = ["github.toml"]`.
+
 The full format and matching rules are in [docs/policy.md](docs/policy.md).
 
 ### Keeping API keys out of the VM
@@ -295,7 +298,7 @@ Changing the guest's proxy settings removes its access rather than widening it.
 - The proxy does not recognize your Mac's own public addresses, if it has any.
 - An [injected key](docs/policy.md#injecting-secrets) is hidden from the VM but usable by it, and
   an API that echoes credentials back exposes it.
-- A policy with a `cmd:` reference runs that command on your Mac.
+- A policy with a `cmd:` reference, in it or in a file it includes, runs that command on your Mac.
 - Other programs running on your Mac can connect to the proxy while a run is active.
 - Golden images are built locally and must not be redistributed.
 

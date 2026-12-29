@@ -47,6 +47,9 @@ pub fn compile(policy: &Policy) -> Result<CompiledPolicy, PolicyError> {
     if policy.version != VERSION {
         return Err(PolicyError::UnsupportedVersion(policy.version.to_string()));
     }
+    if !policy.include.is_empty() {
+        return Err(PolicyError::UnresolvedInclude);
+    }
     check_env(&policy.env)?;
     let allow: Vec<CompiledRule> = policy
         .allow
@@ -63,6 +66,19 @@ pub fn compile(policy: &Policy) -> Result<CompiledPolicy, PolicyError> {
             .collect::<Result<_, _>>()?,
         allow,
     })
+}
+
+/// Checks what one file of a split policy can be checked for on its own.
+pub(super) fn check_rules(policy: &Policy) -> Result<(), PolicyError> {
+    check_env(&policy.env)?;
+    policy
+        .allow
+        .iter()
+        .try_for_each(|r| compile_rule(r).map(drop))?;
+    policy
+        .deny
+        .iter()
+        .try_for_each(|r| compile_deny(r).map(drop))
 }
 
 fn compile_rule(rule: &Rule) -> Result<CompiledRule, PolicyError> {

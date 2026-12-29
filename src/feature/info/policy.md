@@ -43,6 +43,7 @@ commands and reads no variables.
 | Key | Required | Meaning |
 |---|---|---|
 | `version` | yes | Must be `1`. |
+| `include` | no | Other policy files to merge, below. |
 | `allow` | no | A list of rules. With none, everything is denied. |
 | `allow.host` | yes | A hostname, `*.` followed by a hostname, or an IP address. No scheme, port or path. |
 | `allow.ports` | no | Ports from 1 to 65535. Defaults to `[443]`. |
@@ -103,6 +104,17 @@ paths = ["/repos/ncipollo/sour", "/repos/ncipollo/sour/*"]
 - A `deny` path also ignores case and a trailing slash.
 - On hosts with path rules, ambiguous paths are refused: dot segments, `//`, `%2F`, `\`, `;`,
   double encoding and non-ASCII.
+
+## Splitting a policy
+
+```toml
+version = 1
+include = ["github.toml"]
+```
+
+- Paths are relative to the top file. Each file needs `version = 1` and cannot include others.
+- Rules and variables are merged. A repeated `env` name, or inject host and header, is an error.
+- A `cmd:` in an included file runs on the host too, so review every file.
 
 ## Environment variables in the VM
 

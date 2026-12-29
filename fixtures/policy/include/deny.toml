@@ -1,0 +1,4 @@
+version = 1
+
+[[deny]]
+host = "gist.github.com"

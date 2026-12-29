@@ -122,10 +122,13 @@ impl CompiledRule {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::path::Path;
+
     use serde::Deserialize;
 
     use super::*;
-    use crate::feature::policy::{compile, parse};
+    use crate::feature::policy::{compile, load};
 
     #[derive(Deserialize)]
     struct Vector {
@@ -136,11 +139,15 @@ mod tests {
         allowed: bool,
     }
 
-    fn check_fixture(toml: &str, compiled_json: &str, vectors_json: &str) {
-        let compiled = compile(&parse(toml).unwrap()).unwrap();
-        let expected: CompiledPolicy = serde_json::from_str(compiled_json).unwrap();
+    fn check_fixture(name: &str) {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/policy");
+        let read = |file: String| fs::read_to_string(folder.join(file)).unwrap();
+        let compiled = compile(&load(&folder.join(format!("{name}.toml"))).unwrap()).unwrap();
+        let expected: CompiledPolicy =
+            serde_json::from_str(&read(format!("{name}.compiled.json"))).unwrap();
         assert_eq!(compiled, expected);
-        let vectors: Vec<Vector> = serde_json::from_str(vectors_json).unwrap();
+        let vectors: Vec<Vector> =
+            serde_json::from_str(&read(format!("{name}.vectors.json"))).unwrap();
         for v in vectors {
             let mut access = Access::new(&v.host, v.port);
             if let Some(method) = &v.method {
@@ -154,31 +161,18 @@ mod tests {
         }
     }
 
-    macro_rules! fixture {
-        ($name:literal) => {
-            check_fixture(
-                include_str!(concat!("../../../fixtures/policy/", $name, ".toml")),
-                include_str!(concat!(
-                    "../../../fixtures/policy/",
-                    $name,
-                    ".compiled.json"
-                )),
-                include_str!(concat!("../../../fixtures/policy/", $name, ".vectors.json")),
-            )
-        };
-    }
-
     #[test]
     fn matches_the_shared_vectors() {
-        fixture!("basic");
-        fixture!("inject");
-        fixture!("deny");
-        fixture!("methods");
-        fixture!("paths");
+        check_fixture("basic");
+        check_fixture("inject");
+        check_fixture("deny");
+        check_fixture("methods");
+        check_fixture("paths");
+        check_fixture("include");
     }
 
     #[test]
     fn empty_policy_denies_everything() {
-        fixture!("empty");
+        check_fixture("empty");
     }
 }

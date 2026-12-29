@@ -1,4 +1,5 @@
 use std::fmt;
+use std::path::PathBuf;
 
 /// Why an `[env]` entry is unusable.
 #[derive(Debug)]
@@ -7,6 +8,7 @@ pub enum EnvError {
     ReservedName(String),
     InvalidValue(String),
     Reference(String),
+    Duplicate { name: String, first: PathBuf },
 }
 
 impl fmt::Display for EnvError {
@@ -21,6 +23,9 @@ impl fmt::Display for EnvError {
             }
             Self::InvalidValue(name) => {
                 write!(f, "the value of {name} has a control character")
+            }
+            Self::Duplicate { name, first } => {
+                write!(f, "{name} is already set in {first:?}")
             }
             Self::Reference(name) => write!(
                 f,

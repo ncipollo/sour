@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use serde::Deserialize;
 
@@ -9,6 +10,11 @@ use crate::feature::policy::ValueTemplate;
 #[serde(deny_unknown_fields)]
 pub struct Policy {
     pub version: i64,
+    /// Other policy files, relative to this one's folder. [`load`] merges and clears it.
+    ///
+    /// [`load`]: crate::feature::policy::load
+    #[serde(default)]
+    pub include: Vec<PathBuf>,
     #[serde(default)]
     pub allow: Vec<Rule>,
     #[serde(default)]
@@ -53,6 +59,9 @@ pub struct Injection {
     pub host: String,
     pub header: String,
     pub value: ValueTemplate,
+    /// The file to name in errors, when the policy is split.
+    #[serde(skip)]
+    pub file: Option<PathBuf>,
 }
 
 fn default_ports() -> Vec<i64> {

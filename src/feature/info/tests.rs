@@ -44,7 +44,11 @@ fn directory_lists_every_topic() {
 fn example_policies_compile() {
     for t in TOPICS {
         for block in toml_blocks(t.page) {
-            let compiled = policy::parse(&block).and_then(|source| policy::compile(&source));
+            let compiled = policy::parse(&block).and_then(|mut source| {
+                // The files a page's example includes exist only in its prose.
+                source.include.clear();
+                policy::compile(&source)
+            });
             assert!(
                 compiled.is_ok(),
                 "{}: {:?}\n{block}",

@@ -13,9 +13,10 @@ use crate::feature::command::CommandRunner;
 use crate::feature::proxy::mitmdump::any_loopback_port;
 use crate::feature::proxy::{Proxy, ProxyConfig, ProxyHandle};
 use crate::feature::run::RunError;
+use crate::feature::run::guest_env;
 use crate::feature::run::machine::{Machine, Network, Vm};
 use crate::feature::run::plan::Plan;
-use crate::feature::vm::{RunOptions, VmName, Vms};
+use crate::feature::vm::{RunOptions, Vms};
 
 /// How long `tart run` gets to end after its VM was stopped.
 const EXIT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -109,7 +110,7 @@ impl<'a, H: ProxyHandle, N: Network, V: Vm> Session<'a, H, N, V> {
             exit = vm.wait() => exit.map_err(|status| vm_error(&status, &log)),
             status = proxy.wait_exit() => Err(RunError::ProxyDied(status)),
             reason = network.wait_failure() => Err(RunError::NetworkDied(reason)),
-            never = announce_ready(machine, self.plan.vm.name(), self.notify) => never,
+            error = set_up_guest(machine, self.plan, self.notify) => Err(error),
         }
     }
 
@@ -157,9 +158,16 @@ impl<'a, H: ProxyHandle, N: Network, V: Vm> Session<'a, H, N, V> {
     }
 }
 
-/// Reports when the guest can be reached. Never resolves, so it cannot end a run.
-async fn announce_ready<M: Machine, T>(machine: &M, name: &VmName, notify: &dyn Fn(&str)) -> T {
+/// Sets the guest's variables once it can be reached, then reports that it is ready. Resolves only
+/// on failure, so a run that goes well is not ended by it.
+async fn set_up_guest<M: Machine>(machine: &M, plan: &Plan, notify: &dyn Fn(&str)) -> RunError {
+    let name = plan.vm.name();
     machine.wait_ready(name).await;
+    if !plan.env.is_empty()
+        && let Err(reason) = machine.apply(name, &guest_env::script(&plan.env)).await
+    {
+        return RunError::GuestEnv(reason);
+    }
     notify("VM ready");
     future::pending().await
 }

@@ -44,8 +44,24 @@ commands and reads no variables.
 | `allow.host` | yes | A hostname, `*.` followed by a hostname, or an IP address. No scheme, port or path. |
 | `allow.ports` | no | Ports from 1 to 65535. Defaults to `[443]`. |
 | `inject` | no | Headers added on the host: `sour info secrets`. |
+| `env` | no | Environment variables to set in the VM, below. |
 
 Unknown keys are errors.
+
+## Environment variables in the VM
+
+```toml
+version = 1
+
+[env]
+GITHUB_TOKEN = "placeholder"
+```
+
+- **Everything in the VM can read them**, so never put a real key here: `sour info secrets`.
+- Values are literal text. `${{env:...}}` and `${{cmd:...}}` do not work here and are rejected.
+- The proxy and CA bundle variables that `sour` sets cannot be replaced.
+- They are set before `sour: VM ready`, in shells started from then on. Run commands as
+  `tart exec <vm> zsh -c '...'`. If they cannot be set, the run stops.
 
 ## Matching
 

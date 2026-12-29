@@ -26,6 +26,8 @@ pub enum RunError {
     Vm(String),
     ProxyDied(String),
     NetworkDied(String),
+    /// The policy's variables could not be set in the guest.
+    GuestEnv(String),
     Interrupted,
     /// Teardown could not remove the VM.
     Leftover {
@@ -53,6 +55,10 @@ impl fmt::Display for RunError {
             Self::NetworkDied(reason) => {
                 write!(f, "the network failed ({reason}), so the VM was stopped")
             }
+            Self::GuestEnv(reason) => write!(
+                f,
+                "cannot set the environment in the VM ({reason}), so it was stopped"
+            ),
             Self::Interrupted => write!(f, "interrupted"),
             Self::Leftover { name, reason } => write!(
                 f,

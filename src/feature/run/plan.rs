@@ -1,5 +1,6 @@
 //! Everything settled before anything is created: checks, leftovers, policy and names.
 
+use std::collections::BTreeMap;
 use std::fs::DirBuilder;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
@@ -15,6 +16,8 @@ pub(super) struct Plan {
     pub policy: CompiledPolicy,
     /// One value for each of the policy's inject rules.
     pub injected: Vec<Secret>,
+    /// The policy's `[env]` table.
+    pub env: BTreeMap<String, String>,
     pub image: VmName,
     pub vm: ThrowawayName,
     pub display: Display,
@@ -46,6 +49,7 @@ impl Plan {
         Ok(Self {
             policy,
             injected,
+            env: source.env,
             image: VmName::new(&request.image)?,
             display: if request.headless {
                 Display::Headless

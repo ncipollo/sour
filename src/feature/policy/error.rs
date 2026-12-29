@@ -21,6 +21,10 @@ pub enum PolicyError {
     InvalidHeader(String),
     ReservedHeader(String),
     DuplicateInjection { host: String, header: String },
+    InvalidEnvName(String),
+    ReservedEnvName(String),
+    InvalidEnvValue(String),
+    EnvReference(String),
 }
 
 impl fmt::Display for PolicyError {
@@ -57,6 +61,19 @@ impl fmt::Display for PolicyError {
             Self::DuplicateInjection { host, header } => {
                 write!(f, "header {header:?} is injected twice for {host:?}")
             }
+            Self::InvalidEnvName(name) => {
+                write!(f, "invalid environment variable name {name:?}")
+            }
+            Self::ReservedEnvName(name) => {
+                write!(f, "the environment variable {name} is set by sour")
+            }
+            Self::InvalidEnvValue(name) => {
+                write!(f, "the value of {name} has a control character")
+            }
+            Self::EnvReference(name) => write!(
+                f,
+                "the value of {name} has a `${{{{` reference; `[env]` values are literal"
+            ),
         }
     }
 }

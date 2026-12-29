@@ -19,11 +19,13 @@ Check a file, and optionally a destination, with:
 ```sh
 sour policy check policy.toml
 sour policy check policy.toml --host example.com:80
+sour policy check policy.toml --host api.github.com --method POST
 ```
 
 The command exits 0 when the file is valid, whether the destination is allowed or
 denied; it prints `allow` or `deny`. It exits 1 with a one-line message when the
-file or the destination is invalid. The port defaults to 443.
+file or the destination is invalid. The port defaults to 443. Without `--method`,
+the answer is whether any method could be allowed.
 
 ## Format
 
@@ -33,9 +35,11 @@ file or the destination is invalid. The port defaults to 443.
 | `allow` | no | A list of rules. With none, everything is denied. |
 | `allow.host` | yes | A hostname, `*.` followed by a hostname, or an IP address. |
 | `allow.ports` | no | Ports from 1 to 65535. Defaults to `[443]`. |
+| `allow.methods` | no | HTTP [methods](#methods), such as `["GET", "HEAD"]`. Defaults to all. |
 | `deny` | no | A list of [exceptions](#deny-rules) to the `allow` rules. |
 | `deny.host` | yes | A hostname, `*.` followed by a hostname, or an IP address. |
 | `deny.ports` | no | Ports from 1 to 65535. Defaults to **all ports**. |
+| `deny.methods` | no | HTTP [methods](#methods). Defaults to all. |
 | `inject` | no | A list of [headers to add](#injecting-secrets) to requests. |
 | `inject.host` | yes | An exact hostname or IP address that some `allow` rule covers. |
 | `inject.header` | yes | The header to set. |
@@ -100,6 +104,36 @@ host = "mail.google.com"
   IPv4-mapped and NAT64 forms. Denying a name does not deny its addresses: another
   allowed name may lead to the same server.
 - There is still no "allow all": anything no `allow` rule covers is denied.
+
+## Methods
+
+`methods` limits a rule to some HTTP methods, for example to make an API
+read-only:
+
+```toml
+version = 1
+
+[[allow]]
+host = "api.github.com"
+methods = ["GET", "HEAD"]
+```
+
+- Without `methods`, a rule covers every method. An empty list is an error.
+- Names are compared without case. `HEAD` and `OPTIONS` are not implied by `GET`.
+- A request is allowed when **some** `allow` rule covers its host, port and method,
+  and **no** `deny` rule does.
+- `CONNECT` cannot be listed. A tunnel is opened if any method could be allowed, and
+  each request inside it is checked. A `deny` limited to some methods therefore does
+  not block the tunnel.
+- A denied request gets `403` and no [injected](#injecting-secrets) header.
+
+This limits the method of a request, not what the server does with it:
+
+- A WebSocket starts with a `GET`, and its messages are not inspected, so an API
+  that accepts writes over a WebSocket is not read-only.
+- Some APIs change data on a `GET`, or let a header such as
+  `X-HTTP-Method-Override` replace the method. Prefer a key that is itself
+  read-only.
 
 ## Addresses on the host and local network
 
@@ -210,11 +244,11 @@ replaces what they send.
 {
   "version": 1,
   "allow": [
-    { "match": "exact", "host": "github.com", "ports": [443] },
-    { "match": "subdomain", "host": "githubusercontent.com", "ports": [443] },
-    { "match": "ip", "host": "2001:db8::1", "ports": [8443] }
+    { "match": "exact", "host": "github.com", "ports": [443], "methods": null },
+    { "match": "subdomain", "host": "githubusercontent.com", "ports": [443], "methods": ["GET"] },
+    { "match": "ip", "host": "2001:db8::1", "ports": [8443], "methods": null }
   ],
-  "deny": [{ "match": "exact", "host": "gist.github.com", "ports": null }],
+  "deny": [{ "match": "exact", "host": "gist.github.com", "ports": null, "methods": null }],
   "inject": [{ "host": "github.com", "header": "Authorization" }]
 }
 ```
@@ -225,6 +259,7 @@ replaces what they send.
 | `allow[].match` | `exact`, `subdomain` or `ip`. |
 | `allow[].host` | The normalized name or address. For `subdomain`, the part after `*.`. |
 | `allow[].ports` | Sorted, without duplicates. |
+| `allow[].methods` | Uppercase, sorted, without duplicates, or `null` for every method. |
 | `deny[]` | The same fields. `ports` is `null` for every port. |
 | `inject[].host` | The normalized name or address. |
 | `inject[].header` | The header name. |
@@ -236,4 +271,4 @@ file, an argument list or an environment variable.
 
 `fixtures/policy/` holds test cases shared by every implementation: for each
 `<name>.toml`, the expected `<name>.compiled.json` and a `<name>.vectors.json`
-list of `{ host, port, allowed }`.
+list of `{ host, port, method, allowed }`, where `method` is optional.

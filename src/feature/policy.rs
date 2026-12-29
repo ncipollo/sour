@@ -10,14 +10,17 @@ mod host;
 mod inject;
 mod load;
 mod matcher;
+mod method;
 mod model;
 mod target;
 mod template;
+mod token;
 
 pub use compile::{CompiledPolicy, CompiledRule, MatchKind, compile};
-pub use error::PolicyError;
+pub use error::{EnvError, InjectError, PolicyError, RuleError};
 pub use inject::CompiledInjection;
 pub use load::{load, parse};
+pub use matcher::Access;
 pub use model::{DenyRule, Injection, Policy, Rule};
 pub use target::Target;
 pub use template::{Part, Source, TemplateError, ValueTemplate};

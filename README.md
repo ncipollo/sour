@@ -175,6 +175,7 @@ Validates a policy file.
 | Flag | Default | Meaning |
 |---|---|---|
 | `--host <host[:port]>` | none | Also print `allow` or `deny` for this destination (port 443 if not given). |
+| `--method <method>` | any | With `--host`: ask about this HTTP method. |
 
 Exit status is 0 when the file is valid, whatever the answer, and 1 otherwise.
 
@@ -196,7 +197,8 @@ host = "*.example.org"   # subdomains only, not example.org itself
 host = "private.example.org"   # an exception; every port unless `ports` is given
 ```
 
-A matching `deny` rule always beats an `allow` rule.
+A matching `deny` rule always beats an `allow` rule. Either kind takes `methods`, such as
+`["GET", "HEAD"]`, to cover only [those HTTP methods](docs/policy.md#methods).
 
 The full format and matching rules are in [docs/policy.md](docs/policy.md).
 

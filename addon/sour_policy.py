@@ -6,6 +6,7 @@ docs/log.md.
 """
 
 import asyncio
+import collections
 import functools
 import hashlib
 import inspect
@@ -20,12 +21,13 @@ from mitmproxy import ctx, http
 
 BLOCKED = "sour: blocked by network policy"
 DENIED = "denied by policy"
+METHOD_DENIED = "method not in policy"
 RESOLVES_DENIED = "resolves to a denied address"
 RESOLVES_PRIVATE = "resolves to a non-public address"
 DEFAULT_PORTS = {"http": 80, "https": 443}
 LABEL = re.compile(r"[a-z0-9_-]{1,63}")
 NAT64 = ipaddress.ip_network("64:ff9b::/96")
-HEADER_NAME = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
+TOKEN = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")  # Header names and methods.
 HEADER_VALUE = re.compile(r"[ -~]+")
 # These answer with the request they received, which would hand an injected value to the client.
 ECHO_METHODS = {"CONNECT", "TRACE", "TRACK"}
@@ -77,13 +79,16 @@ def is_public(address):
     return address.is_global and not address.is_multicast
 
 
-def covers(rule, host, port):
-    kind, rule_host, ports = rule
-    if ports is not None and port not in ports:
+Rule = collections.namedtuple("Rule", "kind host ports methods")
+
+
+def reaches(rule, host, port):
+    """Whether the rule is about this host and port."""
+    if rule.ports is not None and port not in rule.ports:
         return False
-    if kind == "subdomain":
-        return isinstance(host, str) and host.endswith("." + rule_host)
-    return host == rule_host
+    if rule.kind == "subdomain":
+        return isinstance(host, str) and host.endswith("." + rule.host)
+    return host == rule.host
 
 
 class Policy:
@@ -101,7 +106,7 @@ class Policy:
 
     @staticmethod
     def _rule(rule, any_port=False):
-        if set(rule) != {"match", "host", "ports"}:
+        if set(rule) != {"match", "host", "ports", "methods"}:
             raise ValueError("unexpected keys in a rule")
         kind, host, ports = rule["match"], parse_host(rule["host"]), rule["ports"]
         expected = {"exact": str, "subdomain": str, "ip": ipaddress._BaseAddress}
@@ -112,45 +117,83 @@ class Policy:
             not ports or not all(type(p) is int and 0 < p < 65536 for p in ports)
         ):
             raise ValueError("invalid ports in a rule")
-        return kind, host, ports
+        methods = rule["methods"]
+        if methods is not None and (
+            type(methods) is not list
+            or not methods
+            or not all(TOKEN.fullmatch(m) and m == m.upper() != "CONNECT" for m in methods)
+        ):
+            raise ValueError("invalid methods in a rule")
+        return Rule(kind, host, ports, methods)
 
     @staticmethod
     def _injection(rule):
         if set(rule) != {"host", "header"}:
             raise ValueError("unexpected keys in an inject rule")
         host, header = parse_host(rule["host"]), rule["header"]
-        if host is None or not HEADER_NAME.fullmatch(header):
+        if host is None or not TOKEN.fullmatch(header):
             raise ValueError("invalid inject rule")
         return host, header
 
-    def match(self, host, port):
-        """Returns the rule that allows the destination, as text, or None to deny it."""
+    def match(self, host, port, method=None):
+        """Returns the rule that allows the access, as text, or None to deny it.
+
+        Without a method, as for a CONNECT, the question is whether any method could be allowed.
+        """
         host = parse_host(host)
-        if host is None or self.denies(host, port):
+        if method is not None:
+            if not TOKEN.fullmatch(method):
+                return None
+            method = None if method.upper() == "CONNECT" else method.upper()
+        if host is None or self.denies(host, port, method):
             return None
+        denies = [rule for rule in self.denials if reaches(rule, host, port)]
+        denied = {m for rule in denies for m in rule.methods or ()}
         for rule in self.rules:
-            if covers(rule, host, port):
-                kind, rule_host, _ = rule
-                return f"*.{rule_host}" if kind == "subdomain" else str(rule_host)
+            if not reaches(rule, host, port):
+                continue
+            if method is not None:
+                if rule.methods is not None and method not in rule.methods:
+                    continue
+            elif rule.methods is not None and denied.issuperset(rule.methods):
+                continue
+            return f"*.{rule.host}" if rule.kind == "subdomain" else str(rule.host)
         return None
 
-    def denies(self, host, port):
-        """Whether a `deny` rule covers a parsed host."""
-        return any(covers(rule, host, port) for rule in self.denials)
+    def denies(self, host, port, method=None):
+        """Whether a `deny` rule covers a parsed host. Without a method, only one that covers
+        every method counts."""
+        return any(
+            reaches(rule, host, port) and (rule.methods is None or method in rule.methods)
+            for rule in self.denials
+        )
 
-    def refusal(self, host, port):
-        """Why a destination that `match` rejected is not allowed."""
-        return DENIED if self.denies(parse_host(host), port) else "not in policy"
+    def refusal(self, host, port, method=None):
+        """Why an access that `match` rejected is not allowed."""
+        parsed = parse_host(host)
+        if self.denies(parsed, port, method):
+            return DENIED
+        if method is not None:
+            return METHOD_DENIED if self.match(host, port) else "not in policy"
+        # A tunnel is also refused when method-limited denies leave nothing to allow.
+        listed = any(reaches(rule, parsed, port) for rule in self.rules)
+        denied = any(reaches(rule, parsed, port) for rule in self.denials)
+        return DENIED if listed and denied else "not in policy"
 
-    def address_refusal(self, address, port):
+    def address_refusal(self, address, port, method=None):
         """Why a resolved address may not be contacted, or None: it must not be denied, and be
         public or listed itself."""
         parsed = ipaddress.ip_address(address)
-        if any(self.denies(a, port) for a in (parsed, embedded_ipv4(parsed))):
+        if any(self.denies(a, port, method) for a in (parsed, embedded_ipv4(parsed))):
             return RESOLVES_DENIED
-        if is_public(address) or self.match(address, port) is not None:
+        if is_public(address) or self.match(address, port, method) is not None:
             return None
         return RESOLVES_PRIVATE
+
+    def lookup_refusal(self, results, port, method=None):
+        """The first refusal among the results of `getaddrinfo`, or None."""
+        refusals = (self.address_refusal(r[4][0], port, method) for r in results)
+        return next(filter(None, refusals), None)
 
 
 def read_values(stream, count):
@@ -171,6 +214,13 @@ def read_values(stream, count):
 def wire_host(host):
     # mitmproxy decodes punycode names to Unicode; match what was actually sent.
     return host if host.isascii() else host.encode("idna").decode("ascii")
+
+
+def access_method(request):
+    """The method the policy is asked about: None for a CONNECT."""
+    # Not `request.method`, whose Unicode uppercasing turns other characters into ASCII ones.
+    method = request.data.method.decode("ascii", "replace").upper()
+    return None if method == "CONNECT" else method
 
 
 def block(flow):
@@ -283,10 +333,9 @@ class SourPolicy:
 
         async def guarded(host, port, **options):
             results = await resolve(host, port, **options)
-            for result in results:
-                reason = self.policy.address_refusal(result[4][0], port)
-                if reason:
-                    raise BlockedAddress(reason)
+            reason = self.policy.lookup_refusal(results, port)
+            if reason:
+                raise BlockedAddress(reason)
             return results
 
         loop.getaddrinfo = guarded
@@ -316,9 +365,11 @@ class SourPolicy:
         """Why the request's destination is not allowed, or None with the matching rule."""
         request = flow.request
         host, port = wire_host(request.host), request.port
-        rule = self.policy and self.policy.match(host, port)
+        method = access_method(request)
+        rule = self.policy and self.policy.match(host, port, method)
         if not rule:
-            return (self.policy.refusal(host, port) if self.policy else "not in policy"), None
+            reason = self.policy.refusal(host, port, method) if self.policy else "not in policy"
+            return reason, None
         tunnel = self.tunnels.get(flow.client_conn.id)
         if request.method == "CONNECT":
             return ("CONNECT inside a tunnel" if tunnel else None), rule
@@ -353,7 +404,11 @@ class SourPolicy:
         if reason is None:
             # Only now that the name is allowed may it be looked up.
             try:
-                await asyncio.get_running_loop().getaddrinfo(flow.request.host, flow.request.port)
+                loop = asyncio.get_running_loop()
+                results = await loop.getaddrinfo(flow.request.host, flow.request.port)
+                # The connection-level check in the resolver knows nothing of the method.
+                method = access_method(flow.request)
+                reason = self.policy.lookup_refusal(results, flow.request.port, method)
             except BlockedAddress as blocked:
                 reason = blocked.reason
             except OSError:

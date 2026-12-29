@@ -2,9 +2,11 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::feature::policy::RuleError;
 use crate::feature::policy::env::check_env;
 use crate::feature::policy::host::Host;
 use crate::feature::policy::inject::compile_injections;
+use crate::feature::policy::method::compile_methods;
 use crate::feature::policy::{CompiledInjection, DenyRule, Policy, PolicyError, Rule, VERSION};
 
 /// A validated, normalized policy. Serialized as JSON, it is the contract with proxy backends.
@@ -25,6 +27,8 @@ pub struct CompiledRule {
     pub host: String,
     /// `None` is every port, which only a `deny` rule may have.
     pub ports: Option<Vec<u16>>,
+    /// Uppercase. `None` is every method.
+    pub methods: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +68,7 @@ fn compile_rule(rule: &Rule) -> Result<CompiledRule, PolicyError> {
         kind,
         host,
         ports: Some(compile_ports(&rule.host, &rule.ports)?),
+        methods: compile_methods(&rule.host, rule.methods.as_deref())?,
     })
 }
 
@@ -74,32 +79,33 @@ fn compile_deny(rule: &DenyRule) -> Result<CompiledRule, PolicyError> {
         kind,
         host,
         ports: ports.map(|p| compile_ports(&rule.host, p)).transpose()?,
+        methods: compile_methods(&rule.host, rule.methods.as_deref())?,
     })
 }
 
 pub(super) fn compile_host(pattern: &str) -> Result<(MatchKind, String), PolicyError> {
     if pattern.is_empty() {
-        return Err(PolicyError::EmptyHost);
+        return Err(RuleError::EmptyHost.into());
     }
     if let Some(suffix) = pattern.strip_prefix("*.") {
         return match Host::parse_unicode(suffix) {
             Some(Host::Name(name)) if name.contains('.') => Ok((MatchKind::Subdomain, name)),
-            _ => Err(PolicyError::InvalidWildcard(pattern.to_owned())),
+            _ => Err(RuleError::InvalidWildcard(pattern.to_owned()).into()),
         };
     }
     if pattern.contains('*') {
-        return Err(PolicyError::InvalidWildcard(pattern.to_owned()));
+        return Err(RuleError::InvalidWildcard(pattern.to_owned()).into());
     }
     match Host::parse_unicode(pattern) {
         Some(Host::Name(name)) => Ok((MatchKind::Exact, name)),
         Some(Host::Ip(address)) => Ok((MatchKind::Ip, address.to_string())),
-        None => Err(PolicyError::InvalidHost(pattern.to_owned())),
+        None => Err(RuleError::InvalidHost(pattern.to_owned()).into()),
     }
 }
 
 fn compile_ports(host: &str, ports: &[i64]) -> Result<Vec<u16>, PolicyError> {
     if ports.is_empty() {
-        return Err(PolicyError::NoPorts(host.to_owned()));
+        return Err(RuleError::NoPorts(host.to_owned()).into());
     }
     let compiled: BTreeSet<u16> = ports
         .iter()
@@ -107,7 +113,7 @@ fn compile_ports(host: &str, ports: &[i64]) -> Result<Vec<u16>, PolicyError> {
             u16::try_from(port)
                 .ok()
                 .filter(|&p| p != 0)
-                .ok_or_else(|| PolicyError::InvalidPort {
+                .ok_or_else(|| RuleError::InvalidPort {
                     host: host.to_owned(),
                     port,
                 })
@@ -134,6 +140,7 @@ mod tests {
                 kind: MatchKind::Subdomain,
                 host: "xn--bcher-kva.example".to_owned(),
                 ports: Some(vec![80, 443]),
+                methods: None,
             }]
         );
     }
@@ -154,6 +161,10 @@ mod tests {
             ("host = 'a.com'\nports = [0]", "invalid port 0"),
             ("host = 'a.com'\nports = [65536]", "invalid port 65536"),
             ("host = 'a.com'\nports = [-1]", "invalid port -1"),
+            ("host = 'a.com'\nmethods = []", "empty `methods`"),
+            ("host = 'a.com'\nmethods = ['']", "invalid method"),
+            ("host = 'a.com'\nmethods = ['GET /']", "invalid method"),
+            ("host = 'a.com'\nmethods = ['connect']", "invalid method"),
         ];
         for (body, expected) in cases {
             let message = compile_one(body).unwrap_err().to_string();

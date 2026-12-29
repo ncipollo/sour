@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::feature::policy::EnvError;
 use crate::feature::policy::PolicyError;
 
 /// Set by the golden image so that traffic goes through the proxy and its certificate is trusted.
@@ -24,16 +25,16 @@ pub(super) fn check_env(env: &BTreeMap<String, String>) -> Result<(), PolicyErro
 
 fn check(name: &str, value: &str) -> Result<(), PolicyError> {
     if !is_name(name) {
-        return Err(PolicyError::InvalidEnvName(name.to_owned()));
+        return Err(EnvError::InvalidName(name.to_owned()).into());
     }
     if RESERVED.contains(&name) {
-        return Err(PolicyError::ReservedEnvName(name.to_owned()));
+        return Err(EnvError::ReservedName(name.to_owned()).into());
     }
     if value.chars().any(char::is_control) {
-        return Err(PolicyError::InvalidEnvValue(name.to_owned()));
+        return Err(EnvError::InvalidValue(name.to_owned()).into());
     }
     if value.contains("${{") {
-        return Err(PolicyError::EnvReference(name.to_owned()));
+        return Err(EnvError::Reference(name.to_owned()).into());
     }
     Ok(())
 }

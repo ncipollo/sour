@@ -25,11 +25,13 @@ ports = [80, 443]
 ```sh
 sour policy check policy.toml
 sour policy check policy.toml --host example.com:80
+sour policy check policy.toml --host api.github.com --method POST
 ```
 
 | Flag | Default | Meaning |
 |---|---|---|
 | `--host <host[:port]>` | none | Also print `allow` or `deny` for this destination (port 443 if not given). |
+| `--method <method>` | any | With `--host`: ask about this method. Without it, whether any method could be allowed. |
 
 It exits 0 when the file is valid, **even if the answer is `deny`**, so read the output. It exits 1
 with a one-line message when the file or destination is invalid. It contacts nothing, runs no
@@ -43,9 +45,11 @@ commands and reads no variables.
 | `allow` | no | A list of rules. With none, everything is denied. |
 | `allow.host` | yes | A hostname, `*.` followed by a hostname, or an IP address. No scheme, port or path. |
 | `allow.ports` | no | Ports from 1 to 65535. Defaults to `[443]`. |
+| `allow.methods` | no | HTTP methods, such as `["GET", "HEAD"]`. Defaults to all. |
 | `deny` | no | Exceptions to `allow`, below. |
 | `deny.host` | yes | The same forms as `allow.host`. |
 | `deny.ports` | no | Defaults to **all ports**. |
+| `deny.methods` | no | Defaults to all. |
 | `inject` | no | Headers added on the host: `sour info secrets`. |
 | `env` | no | Environment variables to set in the VM, below. |
 
@@ -65,6 +69,22 @@ host = "*.google.com"
 [[deny]]
 host = "mail.google.com"
 ```
+
+## Methods
+
+Limit a rule to some methods, for example to make an API read-only:
+
+```toml
+version = 1
+
+[[allow]]
+host = "api.github.com"
+methods = ["GET", "HEAD"]
+```
+
+- Some `allow` rule must cover the method, and no `deny` rule may.
+- `CONNECT` cannot be listed; each request inside a tunnel is checked.
+- WebSocket messages are not checked, and an upgrade is a `GET`.
 
 ## Environment variables in the VM
 

@@ -1,4 +1,8 @@
 //! Domain layer. All logic lives here; the cli layer calls through to it.
 
+pub mod command;
+pub mod data_dir;
+pub mod doctor;
 pub mod policy;
 pub mod stub;
+pub mod tart;

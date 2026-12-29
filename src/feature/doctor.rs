@@ -36,6 +36,11 @@ pub fn check_all(context: &Context) -> Vec<CheckResult> {
     ]
 }
 
+/// Aborts `sour setup` before it installs anything on a host that cannot run `sour`.
+pub fn require_supported_host(platform: &Platform) -> Result<(), PreflightError> {
+    report::require(vec![platform::check(platform)])
+}
+
 /// Aborts `sour run` early when a required check fails.
 pub fn require_for_run(context: &Context) -> Result<(), PreflightError> {
     report::require(check_all(context))

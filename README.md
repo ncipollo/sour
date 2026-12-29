@@ -18,10 +18,11 @@ out: read [what is enforced](#how-it-works-and-what-it-protects-against) and the
 ## Prerequisites
 
 - A Mac with Apple silicon.
-- [Tart](https://github.com/openai/tart) 2.41.0 or later, installed by you with its
-  [own instructions](https://tart.run/quick-start/).
-- [mitmproxy](https://github.com/mitmproxy/mitmproxy) 12.0.0 or later, installed by you with its
-  [own instructions](https://docs.mitmproxy.org/stable/overview/installation/).
+- [Tart](https://github.com/openai/tart) 2.41.0 or later and
+  [mitmproxy](https://github.com/mitmproxy/mitmproxy) 12.0.0 or later. [`sour setup`](#sour-setup)
+  installs both with [Homebrew](https://brew.sh), or follow their own instructions for
+  [Tart](https://tart.run/quick-start/) and
+  [mitmproxy](https://docs.mitmproxy.org/stable/overview/installation/).
 - Disk space for the golden image: the download is about 34 GB for `base` and 70 GB for `xcode`
   (less for some older [macOS versions](docs/image.md#macos-versions)).
 
@@ -58,6 +59,7 @@ cargo install --git https://github.com/ncipollo/sour
 ## Quick start
 
 ```sh
+sour setup                        # install Tart and mitmproxy
 sour doctor                       # check the prerequisites
 sour image build                  # build the golden image, once
 
@@ -128,6 +130,15 @@ license does not allow redistributing it.
 | `--yes` | off | Replace an existing image without asking. |
 
 Exit status is 0 on success, 1 on failure and 2 for bad arguments.
+
+### `sour setup`
+
+Installs or upgrades Tart and mitmproxy with Homebrew, and skips what is already current. A tool
+installed some other way is left alone, and the command fails if it is too old. Without Homebrew,
+a missing tool makes it stop with instructions. If there is no `sour-golden-base` image, it asks
+whether to build one. Do not run it while a VM is running. It takes no flags.
+
+Exit status is 0 on success, including when you decline the image, and 1 on failure.
 
 ### `sour doctor`
 
@@ -255,5 +266,6 @@ A release is built when a version tag is pushed, and the tag has to equal the ve
 ## License
 
 `sour` is MIT licensed (see [LICENSE](LICENSE)). Tart is separately licensed under
-FSL-1.1-ALv2 and mitmproxy under MIT. You install them yourself; none of their code or binaries
+FSL-1.1-ALv2 and mitmproxy under MIT. They are installed from their own
+distributions, by you or by `sour setup`; none of their code or binaries
 are included here.

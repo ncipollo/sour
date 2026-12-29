@@ -71,7 +71,7 @@ mod tests {
     fn topic_for(path: &str) -> Option<&'static str> {
         match path {
             "run" => Some("run"),
-            "doctor" => Some("setup"),
+            "setup" | "doctor" => Some("setup"),
             "image build" => Some("image"),
             "policy check" => Some("policy"),
             "info" => Some("general"),

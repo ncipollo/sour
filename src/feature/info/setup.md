@@ -9,8 +9,22 @@
 
 ## Install Tart and mitmproxy
 
-With [Homebrew](https://brew.sh). If `brew` is missing, ask the user to install it: its installer
-asks for their password.
+```sh
+sour setup </dev/null
+```
+
+It uses [Homebrew](https://brew.sh) to install what is missing and upgrade what is outdated, and
+skips what is current. It takes no flags. **Do not run it while a VM is running**: it may replace the
+tools in use.
+
+- A tool that was installed without Homebrew is left alone. If it is too old, the command fails and
+  says which version is needed.
+- If a tool is missing and so is `brew`, it exits 1 and changes nothing. Ask the user to install
+  Homebrew: its installer asks for their password.
+- If there is no `sour-golden-base` image, it then asks whether to build one. With `</dev/null` there
+  is no answer, so it does not: build it with `sour info image`.
+
+To install by hand instead:
 
 ```sh
 brew install openai/tools/tart

@@ -33,6 +33,10 @@ file or the destination is invalid. The port defaults to 443.
 | `allow` | no | A list of rules. With none, everything is denied. |
 | `allow.host` | yes | A hostname, `*.` followed by a hostname, or an IP address. |
 | `allow.ports` | no | Ports from 1 to 65535. Defaults to `[443]`. |
+| `inject` | no | A list of [headers to add](#injecting-secrets) to requests. |
+| `inject.host` | yes | An exact hostname or IP address that some `allow` rule covers. |
+| `inject.header` | yes | The header to set. |
+| `inject.value` | yes | The header's value, with at least one reference to a secret. |
 
 Unknown keys are errors. Plain HTTP on port 80 has to be listed explicitly.
 
@@ -84,6 +88,67 @@ host = "10.1.2.3" # where the name above points
 
 This does not recognize your Mac's own public addresses, if it has any.
 
+## Injecting secrets
+
+A key stored in the VM can be read by anything running there. Instead, the proxy
+on your Mac can add it to requests, so the VM never holds it.
+
+```toml
+version = 1
+
+[[allow]]
+host = "api.github.com"
+
+[[inject]]
+host = "api.github.com"
+header = "Authorization"
+value = "Bearer ${{cmd:gh auth token}}"
+```
+
+`value` is text around one or more references:
+
+| Reference | Replaced with |
+|---|---|
+| `${{env:NAME}}` | The environment variable `NAME` of the `sour` process. |
+| `${{cmd:...}}` | The output of the rest, run with `/bin/bash -c`, without trailing newlines. |
+
+**A policy with `cmd:` runs code on your Mac, with your permissions.** Read a
+policy someone else wrote as you would read their shell script before you
+`sour run` it. `sour policy check` runs no commands and reads no variables.
+
+A reference ends at the first `}}`, so a command cannot contain `}}`. A value
+without a reference is rejected, to keep keys out of policy files. The text and
+every referenced value must be printable ASCII on one line.
+
+References are resolved once, when a run starts, and are not refreshed: a token
+that expires during a run stays expired. If a variable is unset, a command fails
+or a value is empty, the run does not start. A command cannot read from the
+terminal through standard input; what it prints to standard error is shown.
+
+### What the proxy does
+
+- It sets the header on each allowed HTTPS request to the host, on every port the
+  policy allows, replacing any header of that name the VM sent.
+- It adds nothing to plain HTTP requests, or to `CONNECT`, `TRACE` or `TRACK`
+  requests.
+- It sends the header only after verifying the server's certificate.
+- `inject.host` takes no wildcard, so a key cannot reach a subdomain you did not
+  name. `Host`, `Content-Length` and connection headers (`Connection`,
+  `Keep-Alive`, `Transfer-Encoding`, `TE`, `Trailer`, `Upgrade`, `Proxy-*`)
+  cannot be set.
+
+Some tools refuse to start without a key. Give them any placeholder inside the
+VM, such as `export GITHUB_TOKEN=placeholder`; the proxy replaces what they send.
+
+### Limits
+
+- Responses are not changed. An API that echoes request headers back, or returns
+  keys or new tokens, hands them to the VM.
+- The VM cannot read the key, but it can use it: it can make any request the key
+  permits to that host. Prefer keys with narrow permissions.
+- While a run is active, other programs on your Mac that connect to the proxy get
+  the header added too.
+
 ## Compiled policy
 
 `sour` compiles the TOML into JSON, and proxy backends read only the JSON.
@@ -95,7 +160,8 @@ This does not recognize your Mac's own public addresses, if it has any.
     { "match": "exact", "host": "github.com", "ports": [443] },
     { "match": "subdomain", "host": "githubusercontent.com", "ports": [443] },
     { "match": "ip", "host": "2001:db8::1", "ports": [8443] }
-  ]
+  ],
+  "inject": [{ "host": "github.com", "header": "Authorization" }]
 }
 ```
 
@@ -105,6 +171,13 @@ This does not recognize your Mac's own public addresses, if it has any.
 | `allow[].match` | `exact`, `subdomain` or `ip`. |
 | `allow[].host` | The normalized name or address. For `subdomain`, the part after `*.`. |
 | `allow[].ports` | Sorted, without duplicates. |
+| `inject[].host` | The normalized name or address. |
+| `inject[].header` | The header name. |
+
+The compiled policy holds no values, references or commands. A backend receives
+the resolved values separately, one per `inject` entry in order. The `mitmdump`
+backend reads them as a JSON array on standard input, so they are never in a
+file, an argument list or an environment variable.
 
 `fixtures/policy/` holds test cases shared by every implementation: for each
 `<name>.toml`, the expected `<name>.compiled.json` and a `<name>.vectors.json`

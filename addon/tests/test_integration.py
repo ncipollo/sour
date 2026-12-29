@@ -2,6 +2,7 @@
 
 import http.client
 import http.server
+import json
 import shutil
 import socket
 import ssl
@@ -27,15 +28,21 @@ class Server:
     def __init__(self, tls_context=None):
         self.connections = 0
         self.requests = []
+        self.headers = []
         server = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 server.requests.append(self.path)
+                server.headers.append(self.headers)
                 self.send_response(200)
                 self.send_header("content-length", "5")
                 self.end_headers()
                 self.wfile.write(b"hello")
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers["content-length"]))
+                self.do_GET()
 
             def log_message(self, *_):
                 pass
@@ -84,12 +91,22 @@ def mitmdump_command(directory, policy, extra=()):
         "--set", "connection_strategy=lazy",
         "--set", "rawtcp=false",
         "--set", "onboarding=false",
+        "--set", "stream_large_bodies=1m",
+        "--set", "flow_detail=0",
         *extra,
     ]
 
 
+SECRET = "hunter2-injected"
+
+
 @pytest.fixture
 def proxy(tmp_path, upstream_cert):
+    yield from start_proxy(tmp_path, upstream_cert)
+
+
+def start_proxy(tmp_path, upstream_cert, trusted=True, inject=()):
+    """A running proxy. `inject` lists (header, value) pairs for 127.0.0.1."""
     cert, key = upstream_cert
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert, key)
@@ -97,9 +114,17 @@ def proxy(tmp_path, upstream_cert):
     policy = compiled(
         ("ip", "127.0.0.1", [plain.port, secure.port]),
         ("exact", "localhost", [plain.port, hidden.port]),
+        inject=[("127.0.0.1", header) for header, _ in inject],
     )
-    trust = ["--set", f"ssl_verify_upstream_trusted_ca={cert}"]
-    process = subprocess.Popen(mitmdump_command(tmp_path, policy, trust), stdin=subprocess.DEVNULL)
+    trust = ["--set", f"ssl_verify_upstream_trusted_ca={cert}"] if trusted else []
+    output = tmp_path / "mitmdump.log"
+    with output.open("wb") as captured:
+        process = subprocess.Popen(
+            mitmdump_command(tmp_path, policy, trust),
+            stdin=subprocess.PIPE, stdout=captured, stderr=subprocess.STDOUT,
+        )
+    process.stdin.write(json.dumps([value for _, value in inject]).encode())
+    process.stdin.close()
     log = tmp_path / "log.jsonl"
     deadline = time.monotonic() + 30
     while not (log.exists() and '"ready"' in log.read_text()):
@@ -235,3 +260,56 @@ def test_unsafe_options_stop_mitmdump(tmp_path):
     command = mitmdump_command(tmp_path, compiled(), ["--set", "ssl_insecure=true"])
     result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
     assert result.returncode != 0
+
+
+@pytest.fixture
+def injecting(tmp_path, upstream_cert):
+    yield from start_proxy(tmp_path, upstream_cert, inject=[("X-Api-Key", SECRET)])
+
+
+def assert_not_written(directory):
+    for path in directory.rglob("*"):
+        if path.is_file():
+            assert SECRET.encode() not in path.read_bytes(), path
+
+
+def test_the_server_gets_the_injected_header(injecting, tmp_path):
+    plain, secure, _ = injecting.servers
+    url = f"https://127.0.0.1:{secure.port}/"
+    assert injecting.curl(url, "-H", "x-api-key: placeholder").stdout == "hello\n200 200"
+    assert injecting.curl(url).stdout == "hello\n200 200"
+    assert [h.get_all("x-api-key") for h in secure.headers] == [[SECRET], [SECRET]]
+    assert injecting.curl(f"http://127.0.0.1:{plain.port}/").stdout == "hello\n200 000"
+    assert plain.headers[0].get_all("x-api-key") is None
+    assert_not_written(tmp_path)
+
+
+def test_a_streamed_upload_gets_the_header(injecting, tmp_path):
+    _, secure, _ = injecting.servers
+    upload = tmp_path / "upload"
+    upload.write_bytes(b"x" * (2 << 20))
+    result = injecting.curl(
+        f"https://127.0.0.1:{secure.port}/", "--data-binary", f"@{upload}",
+        "-H", "X-Api-Key: placeholder", "-H", "Expect:",
+    )
+    assert result.stdout == "hello\n200 200"
+    assert secure.headers[0].get_all("x-api-key") == [SECRET]
+
+
+def test_nothing_is_sent_to_a_server_that_fails_verification(tmp_path, upstream_cert):
+    untrusting = start_proxy(tmp_path, upstream_cert, trusted=False, inject=[("X-Api-Key", SECRET)])
+    for proxy in untrusting:
+        _, secure, _ = proxy.servers
+        result = proxy.curl(f"https://127.0.0.1:{secure.port}/")
+        assert result.stdout.endswith("502 200")
+        assert secure.requests == []
+    assert_not_written(tmp_path)
+
+
+@pytest.mark.parametrize("data", [b"", b"not json", b"[]", b'["a", "b"]'])
+def test_missing_or_wrong_values_stop_mitmdump(tmp_path, data):
+    policy = compiled(("exact", "a.test", [443]), inject=[("a.test", "X-Key")])
+    command = mitmdump_command(tmp_path, policy)
+    result = subprocess.run(command, input=data, capture_output=True, timeout=30)
+    assert result.returncode != 0
+    assert '"ready"' not in (tmp_path / "log.jsonl").read_text()

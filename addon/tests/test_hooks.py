@@ -1,12 +1,13 @@
 import asyncio
 import io
+import ipaddress
 import json
 
 import pytest
 from mitmproxy.test import tflow
 
 from conftest import compiled
-from sour_policy import BlockedAddress, Policy, SourPolicy
+from sour_policy import BlockedAddress, Policy, SourPolicy, read_values
 
 
 @pytest.fixture
@@ -138,3 +139,75 @@ def test_other_protocols_are_blocked(addon, make):
     assert flow.error is not None and flow.server_conn.error
     assert flow.messages[-1].content == b""
     assert events(addon)[0]["event"] == "blocked_protocol"
+
+
+@pytest.fixture
+def injecting(addon):
+    addon.policy = Policy(compiled(("ip", "203.0.113.7", [80, 443]), ("ip", "203.0.113.8", [443])))
+    addon.headers = [(ipaddress.ip_address("203.0.113.7"), "X-Key", "hunter2")]
+    return addon
+
+
+def secure_request(host="203.0.113.7", method="GET"):
+    flow = request_to(host, 443, host_header=host, method=method)
+    flow.request.scheme = "https"
+    return flow
+
+
+@pytest.mark.parametrize("hook", ["requestheaders", "request"])
+def test_injects_over_tls_replacing_what_the_client_sent(injecting, hook):
+    flow = secure_request()
+    flow.request.headers.add("x-key", "placeholder")
+    flow.request.headers.add("X-KEY", "placeholder")
+    run(getattr(injecting, hook), flow)
+    assert flow.request.headers.get_all("x-key") == ["hunter2"]
+    assert "hunter2" not in injecting.log_file.getvalue()
+
+
+def test_http2_header_names_are_lowercase(injecting):
+    flow = secure_request()
+    flow.request.http_version = "HTTP/2.0"
+    run(injecting.requestheaders, flow)
+    assert (b"x-key", b"hunter2") in flow.request.headers.fields
+
+
+@pytest.mark.parametrize(
+    "flow",
+    [
+        request_to("203.0.113.7", 80),
+        secure_request(method="TRACE"),
+        secure_request(method="trace"),
+        secure_request("203.0.113.8"),
+    ],
+    ids=["plain http", "trace", "lowercase trace", "another host"],
+)
+def test_does_not_inject(injecting, flow):
+    run(injecting.requestheaders, flow)
+    assert flow.response is None
+    assert "x-key" not in flow.request.headers
+
+
+def test_does_not_inject_into_connect_or_denied_requests(injecting):
+    connect = run(injecting.http_connect, secure_request(method="CONNECT"))
+    denied = secure_request()
+    denied.client_conn.sni = "evil.test"
+    run(injecting.requestheaders, denied)
+    run(injecting.request, denied)
+    assert denied.response.status_code == 403
+    for flow in (connect, denied):
+        assert "x-key" not in flow.request.headers
+
+
+def test_reads_one_value_per_rule():
+    assert read_values(io.BytesIO(b'["a b", "c"]'), 2) == ["a b", "c"]
+
+
+@pytest.mark.parametrize(
+    "data",
+    [b"", b"hunter2", b'["hunter2"', b"\xffhunter2", b'"hunter2"', b"[]", b'["hunter2", "hunter2"]',
+     b"[1]", b'[""]', b'["hunter2\\r\\nHost: a"]'],
+)
+def test_bad_values_are_rejected_without_quoting_them(data):
+    with pytest.raises(ValueError) as error:
+        read_values(io.BytesIO(data), 1)
+    assert "hunter2" not in str(error.value)

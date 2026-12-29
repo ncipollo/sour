@@ -7,7 +7,8 @@ use tempfile::TempDir;
 
 use super::files::hex_sha256;
 use super::*;
-use crate::feature::policy::CompiledPolicy;
+use crate::feature::policy::{CompiledInjection, CompiledPolicy};
+use crate::feature::secrets::Secret;
 
 struct Fixture {
     dir: TempDir,
@@ -21,7 +22,9 @@ fn fixture() -> Fixture {
         policy: CompiledPolicy {
             version: 1,
             allow: Vec::new(),
+            inject: Vec::new(),
         },
+        injected: Vec::new(),
         log_path: dir.path().join("run/requests.jsonl"),
         data_dir: dir.path().join("data"),
     };
@@ -135,6 +138,41 @@ async fn stop_kills_the_children_of_the_proxy_too() {
 }
 
 #[tokio::test]
+async fn secrets_are_only_on_standard_input() {
+    let mut fixture = fixture();
+    fixture.config.injected = vec![Secret::new("Bearer hunter2".to_owned())];
+    let input = fixture.dir.path().join("input");
+    let args = fixture.dir.path().join("args");
+    let script = format!(
+        "cat > '{}'; printf '%s\\n' \"$@\" > '{}'; env >> '{}'; {}; exec sleep 60",
+        input.display(),
+        args.display(),
+        args.display(),
+        fixture.report_ready()
+    );
+    let backend = fixture.stub(&script, LONG);
+    let handle = fixture.start(&backend).await.unwrap();
+    assert_eq!(fs::read_to_string(input).unwrap(), r#"["Bearer hunter2"]"#);
+    assert!(!fs::read_to_string(args).unwrap().contains("hunter2"));
+    let run_dir = fixture.config.log_path.parent().unwrap();
+    for entry in fs::read_dir(run_dir).unwrap() {
+        let contents = fs::read(entry.unwrap().path()).unwrap();
+        assert!(!String::from_utf8_lossy(&contents).contains("hunter2"));
+    }
+    handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_proxy_that_never_reads_its_input_still_times_out() {
+    let mut fixture = fixture();
+    // Larger than a pipe buffer.
+    fixture.config.injected = vec![Secret::new("x".repeat(1 << 20))];
+    let backend = fixture.stub("exec sleep 60", Duration::from_secs(2));
+    let error = fixture.start(&backend).await.unwrap_err();
+    assert!(matches!(error, ProxyError::NotReady { .. }), "{error}");
+}
+
+#[tokio::test]
 async fn the_data_directory_is_private() {
     let fixture = fixture();
     let backend = fixture.stub("exit 1", LONG);
@@ -168,7 +206,13 @@ async fn refuses_a_config_file_and_a_public_address() {
 #[tokio::test]
 #[ignore = "needs mitmdump"]
 async fn real_mitmdump_reports_ready_with_the_embedded_addon() {
-    let fixture = fixture();
+    let mut fixture = fixture();
+    // The addon refuses to start unless the value arrives on its standard input.
+    fixture.config.policy.inject = vec![CompiledInjection {
+        host: "example.com".to_owned(),
+        header: "Authorization".to_owned(),
+    }];
+    fixture.config.injected = vec![Secret::new("Bearer test".to_owned())];
     let mut handle = Mitmdump::default()
         .start(fixture.config.clone())
         .await

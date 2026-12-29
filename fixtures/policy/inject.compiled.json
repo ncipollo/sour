@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "allow": [
+    { "match": "exact", "host": "api.example.com", "ports": [443, 8443] }
+  ],
+  "inject": [
+    { "host": "api.example.com", "header": "Authorization" },
+    { "host": "api.example.com", "header": "X-Api-Key" }
+  ]
+}

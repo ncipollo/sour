@@ -6,6 +6,7 @@ use crate::feature::doctor::PreflightError;
 use crate::feature::network::NetworkError;
 use crate::feature::policy::PolicyError;
 use crate::feature::proxy::ProxyError;
+use crate::feature::secrets::SecretError;
 use crate::feature::vm::InvalidVmName;
 use crate::feature::vm::tart::TartError;
 
@@ -14,6 +15,7 @@ pub enum RunError {
     Preflight(PreflightError),
     NoHome,
     Policy(PolicyError),
+    Secret(SecretError),
     Name(InvalidVmName),
     Proxy(ProxyError),
     Tart(TartError),
@@ -38,6 +40,7 @@ impl fmt::Display for RunError {
             Self::Preflight(error) => error.fmt(f),
             Self::NoHome => write!(f, "no home directory; set HOME"),
             Self::Policy(error) => error.fmt(f),
+            Self::Secret(error) => error.fmt(f),
             Self::Name(error) => error.fmt(f),
             Self::Proxy(error) => error.fmt(f),
             Self::Tart(error) => error.fmt(f),
@@ -73,6 +76,7 @@ macro_rules! wraps {
 
 wraps!(Preflight, PreflightError);
 wraps!(Policy, PolicyError);
+wraps!(Secret, SecretError);
 wraps!(Name, InvalidVmName);
 wraps!(Proxy, ProxyError);
 wraps!(Tart, TartError);

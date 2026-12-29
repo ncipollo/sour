@@ -3,11 +3,13 @@
 mod fakes;
 
 use std::fs;
+use std::time::Duration;
 
 use tokio::sync::watch;
-use tokio::task;
+use tokio::{task, time};
 
 use super::*;
+use crate::feature::secrets::Secret;
 use fakes::{Fail, Journal, TestMachine, TestProxy, TestRunner};
 
 struct Fixture {
@@ -50,6 +52,7 @@ impl Fixture {
             machine: &self.machine,
             platform: Platform::new("macos", "aarch64"),
             data_dir: Some(self.dir.path().join("data")),
+            variables: &|name| (name == "KEY").then(|| "hunter2".into()),
         };
         let signals = Signals::from_channel(self.signal.subscribe());
         execute(&env, &self.request, signals).await
@@ -177,6 +180,56 @@ async fn a_bad_policy_creates_nothing() {
     assert!(matches!(fixture.run().await, Err(RunError::Policy(_))));
     assert!(!fixture.journal.contains("proxy ready"));
     assert!(!fixture.journal.contains("tart clone"));
+}
+
+const INJECT: &str = "version = 1\n[[allow]]\nhost = 'a.com'\n\
+    [[inject]]\nhost = 'a.com'\nheader = 'Authorization'\n";
+
+fn inject_policy(fixture: &Fixture, value: &str) {
+    let policy = format!("{INJECT}value = '{value}'\n");
+    fs::write(&fixture.request.policy, policy).unwrap();
+}
+
+#[tokio::test]
+async fn resolved_secrets_reach_the_proxy() {
+    let fixture = Fixture::new(Fail::Nothing);
+    inject_policy(&fixture, "Bearer ${{env:KEY}}");
+    fixture
+        .run_until_booted(|| fixture.machine.shut_down())
+        .await
+        .unwrap();
+    let injected = fixture.proxy.injected();
+    assert_eq!(injected, [Secret::new("Bearer hunter2".to_owned())]);
+}
+
+#[tokio::test]
+async fn an_unresolved_secret_creates_nothing() {
+    for value in ["${{env:MISSING}}", "${{cmd:exit 1}}"] {
+        let fixture = Fixture::new(Fail::Nothing);
+        inject_policy(&fixture, value);
+        assert!(matches!(fixture.run().await, Err(RunError::Secret(_))));
+        assert!(!fixture.journal.contains("proxy ready"));
+        assert!(!fixture.journal.contains("tart clone"));
+        assert!(!fixture.dir.path().join("data/runs").exists());
+    }
+}
+
+#[tokio::test]
+async fn a_signal_interrupts_a_hanging_secret_command() {
+    let fixture = Fixture::new(Fail::Nothing);
+    let started = fixture.dir.path().join("started");
+    let value = format!("${{{{cmd:touch \"{}\"; sleep 60}}}}", started.display());
+    inject_policy(&fixture, &value);
+    let trigger = async {
+        while !started.exists() {
+            time::sleep(Duration::from_millis(10)).await;
+        }
+        fixture.signal.send_replace(true);
+    };
+    let run = async { tokio::join!(fixture.run(), trigger).0 };
+    let result = time::timeout(Duration::from_secs(20), run).await.unwrap();
+    assert!(matches!(result, Err(RunError::Interrupted)), "{result:?}");
+    assert!(!fixture.journal.contains("proxy ready"));
 }
 
 #[tokio::test]

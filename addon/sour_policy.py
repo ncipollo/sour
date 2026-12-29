@@ -13,6 +13,7 @@ import ipaddress
 import json
 import os
 import re
+import sys
 from datetime import datetime, timezone
 
 from mitmproxy import ctx, http
@@ -21,6 +22,10 @@ BLOCKED = "sour: blocked by network policy"
 DEFAULT_PORTS = {"http": 80, "https": 443}
 LABEL = re.compile(r"[a-z0-9_-]{1,63}")
 NAT64 = ipaddress.ip_network("64:ff9b::/96")
+HEADER_NAME = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
+HEADER_VALUE = re.compile(r"[ -~]+")
+# These answer with the request they received, which would hand an injected value to the client.
+ECHO_METHODS = {"CONNECT", "TRACE", "TRACK"}
 
 
 class BlockedAddress(OSError):
@@ -65,11 +70,12 @@ class Policy:
 
     def __init__(self, data):
         document = json.loads(data)
-        if set(document) != {"version", "allow"} or type(document["version"]) is not int:
+        if set(document) != {"version", "allow", "inject"} or type(document["version"]) is not int:
             raise ValueError("not a compiled policy")
         if document["version"] != 1:
             raise ValueError("unsupported policy version")
         self.rules = [self._rule(rule) for rule in document["allow"]]
+        self.injections = [self._injection(rule) for rule in document["inject"]]
 
     @staticmethod
     def _rule(rule):
@@ -82,6 +88,15 @@ class Policy:
         if not ports or not all(type(p) is int and 0 < p < 65536 for p in ports):
             raise ValueError("invalid ports in a rule")
         return kind, host, ports
+
+    @staticmethod
+    def _injection(rule):
+        if set(rule) != {"host", "header"}:
+            raise ValueError("unexpected keys in an inject rule")
+        host, header = parse_host(rule["host"]), rule["header"]
+        if host is None or not HEADER_NAME.fullmatch(header):
+            raise ValueError("invalid inject rule")
+        return host, header
 
     def match(self, host, port):
         """Returns the rule that allows the destination, as text, or None to deny it."""
@@ -101,6 +116,21 @@ class Policy:
     def may_connect(self, address, port):
         """Whether a resolved address may be contacted: public, or listed itself."""
         return is_public(address) or self.match(address, port) is not None
+
+
+def read_values(stream, count):
+    """The values for the inject rules, in order. No error here may quote the input."""
+    try:
+        values = json.loads(stream.read())
+    except ValueError:
+        raise ValueError("the injected values are not valid JSON") from None
+    if not (
+        type(values) is list
+        and len(values) == count
+        and all(type(v) is str and HEADER_VALUE.fullmatch(v) for v in values)
+    ):
+        raise ValueError("the injected values do not fit the inject rules")
+    return values
 
 
 def wire_host(host):
@@ -170,6 +200,7 @@ class SourPolicy:
         self.policy = None  # Until it is loaded, everything is denied.
         self.log_file = None
         self.tunnels = {}  # Client connection id -> the destination its CONNECT was allowed.
+        self.headers = []  # (host, header, value) to inject.
 
     def load(self, loader):
         loader.add_option("sour_policy", str, "", "Path of the compiled policy.")
@@ -200,6 +231,10 @@ class SourPolicy:
         with open(options.sour_policy, "rb") as file:
             data = file.read()
         self.policy = Policy(data)
+        injections = self.policy.injections
+        if injections:
+            values = read_values(sys.stdin.buffer, len(injections))
+            self.headers = [(*rule, value) for rule, value in zip(injections, values)]
         self.guard_resolver(asyncio.get_running_loop())
         addresses = ctx.master.addons.get("proxyserver").listen_addrs()
         if not addresses or not all(ipaddress.ip_address(a[0]).is_loopback for a in addresses):
@@ -295,6 +330,18 @@ class SourPolicy:
         block(flow)
         return False
 
+    def inject(self, flow):
+        """Adds the secret headers to an allowed request, replacing any the client sent."""
+        request = flow.request
+        # mitmproxy connects with TLS, and verifies the server, for exactly the https requests.
+        if request.scheme != "https" or request.method.upper() in ECHO_METHODS:
+            return
+        destination = parse_host(wire_host(request.host))
+        for host, header, value in self.headers:
+            if host == destination:
+                # HTTP/2 allows only lowercase names.
+                request.headers[header.lower() if request.is_http2 else header] = value
+
     @fail_closed
     async def http_connect(self, flow):
         if await self.decide(flow):
@@ -304,12 +351,14 @@ class SourPolicy:
 
     @fail_closed
     async def requestheaders(self, flow):
-        await self.decide(flow)
+        # Injected here already: a streamed request is sent before the `request` hook.
+        if await self.decide(flow):
+            self.inject(flow)
 
     @fail_closed
     async def request(self, flow):
-        if not flow.metadata.get("sour_denied"):
-            await self.decide(flow)
+        if not flow.metadata.get("sour_denied") and await self.decide(flow):
+            self.inject(flow)
 
     @fail_closed
     def response(self, flow):

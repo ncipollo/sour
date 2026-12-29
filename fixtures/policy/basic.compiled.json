@@ -7,5 +7,6 @@
     { "match": "exact", "host": "xn--bcher-kva.example", "ports": [443] },
     { "match": "ip", "host": "203.0.113.7", "ports": [443] },
     { "match": "ip", "host": "2001:db8::1", "ports": [8443] }
-  ]
+  ],
+  "inject": []
 }

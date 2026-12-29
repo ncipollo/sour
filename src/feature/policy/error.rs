@@ -16,6 +16,11 @@ pub enum PolicyError {
     NoPorts(String),
     InvalidPort { host: String, port: i64 },
     InvalidTarget(String),
+    InjectWildcard(String),
+    InjectNotAllowed(String),
+    InvalidHeader(String),
+    ReservedHeader(String),
+    DuplicateInjection { host: String, header: String },
 }
 
 impl fmt::Display for PolicyError {
@@ -40,6 +45,17 @@ impl fmt::Display for PolicyError {
             }
             Self::InvalidTarget(target) => {
                 write!(f, "invalid destination {target:?}; use host or host:port")
+            }
+            Self::InjectWildcard(host) => {
+                write!(f, "cannot inject into {host:?}; name one exact host")
+            }
+            Self::InjectNotAllowed(host) => {
+                write!(f, "cannot inject into {host:?}; no `allow` rule covers it")
+            }
+            Self::InvalidHeader(header) => write!(f, "invalid header name {header:?}"),
+            Self::ReservedHeader(header) => write!(f, "the header {header:?} cannot be injected"),
+            Self::DuplicateInjection { host, header } => {
+                write!(f, "header {header:?} is injected twice for {host:?}")
             }
         }
     }

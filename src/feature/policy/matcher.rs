@@ -14,7 +14,7 @@ impl CompiledPolicy {
 }
 
 impl CompiledRule {
-    fn covers(&self, host: &Host) -> bool {
+    pub(super) fn covers(&self, host: &Host) -> bool {
         match (self.kind, host) {
             (MatchKind::Exact, Host::Name(name)) => *name == self.host,
             (MatchKind::Subdomain, Host::Name(name)) => name
@@ -68,6 +68,7 @@ mod tests {
     #[test]
     fn matches_the_shared_vectors() {
         fixture!("basic");
+        fixture!("inject");
     }
 
     #[test]

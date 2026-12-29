@@ -33,7 +33,11 @@ pub fn run(args: PolicyArgs) -> ExitCode {
 fn check(file: &Path, host: Option<&str>) -> Result<(), PolicyError> {
     let compiled = policy::compile(&policy::load(file)?)?;
     let Some(host) = host else {
-        println!("policy is valid ({} allow rules)", compiled.allow.len());
+        println!(
+            "policy is valid ({} allow rules, {} inject rules)",
+            compiled.allow.len(),
+            compiled.inject.len()
+        );
         return Ok(());
     };
     let target: Target = host.parse()?;

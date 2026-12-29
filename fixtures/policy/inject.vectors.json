@@ -1,0 +1,6 @@
+[
+  { "host": "api.example.com", "port": 443, "allowed": true },
+  { "host": "api.example.com", "port": 8443, "allowed": true },
+  { "host": "api.example.com", "port": 80, "allowed": false },
+  { "host": "other.example.com", "port": 443, "allowed": false }
+]

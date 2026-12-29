@@ -5,14 +5,16 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::feature::command::CommandRunner;
-use crate::feature::doctor::{self, Context, Platform};
+use crate::feature::doctor::{self, Context};
 use crate::feature::policy::{self, CompiledPolicy};
-use crate::feature::run::{RunError, RunRequest};
+use crate::feature::run::{Env, RunError, RunRequest};
+use crate::feature::secrets::{self, Secret};
 use crate::feature::vm::{Display, THROWAWAY_PREFIX, ThrowawayName, VmName, Vms};
 
 pub(super) struct Plan {
     pub policy: CompiledPolicy,
+    /// One value for each of the policy's inject rules.
+    pub injected: Vec<Secret>,
     pub image: VmName,
     pub vm: ThrowawayName,
     pub display: Display,
@@ -23,25 +25,27 @@ pub(super) struct Plan {
 }
 
 impl Plan {
-    pub(super) fn prepare(
-        runner: &dyn CommandRunner,
-        platform: &Platform,
-        data_dir: Option<PathBuf>,
+    pub(super) async fn prepare<P, M>(
+        env: &Env<'_, P, M>,
         request: &RunRequest,
     ) -> Result<Self, RunError> {
         doctor::require_for_run(&Context {
-            runner,
-            platform: platform.clone(),
-            data_dir: data_dir.clone(),
+            runner: env.runner,
+            platform: env.platform.clone(),
+            data_dir: env.data_dir.clone(),
             image: request.image.clone(),
         })?;
-        let data_dir = data_dir.ok_or(RunError::NoHome)?;
-        handle_leftovers(&Vms::new(runner), request.remove_leftovers)?;
-        let policy = policy::compile(&policy::load(&request.policy)?)?;
+        let data_dir = env.data_dir.clone().ok_or(RunError::NoHome)?;
+        handle_leftovers(&Vms::new(env.runner), request.remove_leftovers)?;
+        let source = policy::load(&request.policy)?;
+        let policy = policy::compile(&source)?;
+        // Before anything is created, so that a missing secret leaves nothing behind.
+        let injected = secrets::resolve(&source.inject, env.variables).await?;
         let vm = ThrowawayName::generate();
         let run_dir = create_run_dir(&data_dir, &vm)?;
         Ok(Self {
             policy,
+            injected,
             image: VmName::new(&request.image)?,
             display: if request.headless {
                 Display::Headless

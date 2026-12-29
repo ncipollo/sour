@@ -6,16 +6,20 @@
 mod compile;
 mod error;
 mod host;
+mod inject;
 mod load;
 mod matcher;
 mod model;
 mod target;
+mod template;
 
 pub use compile::{CompiledPolicy, CompiledRule, MatchKind, compile};
 pub use error::PolicyError;
+pub use inject::CompiledInjection;
 pub use load::{load, parse};
-pub use model::{Policy, Rule};
+pub use model::{Injection, Policy, Rule};
 pub use target::Target;
+pub use template::{Part, Source, TemplateError, ValueTemplate};
 
 /// The only policy file and compiled policy version understood by this build.
 pub const VERSION: i64 = 1;

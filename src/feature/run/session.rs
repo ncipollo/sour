@@ -64,6 +64,7 @@ impl<'a, H: ProxyHandle, N: Network, V: Vm> Session<'a, H, N, V> {
             .start(ProxyConfig {
                 listen: any_loopback_port(),
                 policy: self.plan.policy.clone(),
+                injected: self.plan.injected.clone(),
                 log_path: self.plan.log_path(),
                 data_dir: self.plan.data_dir.clone(),
             })

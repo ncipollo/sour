@@ -13,7 +13,7 @@ use crate::feature::proxy::fake::{FakeHandle, FakeProxy};
 use crate::feature::proxy::{Proxy, ProxyConfig, ProxyError, ProxyHandle};
 use crate::feature::run::machine::{Machine, Network, Vm};
 use crate::feature::secrets::Secret;
-use crate::feature::vm::RunOptions;
+use crate::feature::vm::{RunOptions, VmName};
 
 /// Which step goes wrong.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,7 +32,7 @@ pub(super) enum Fail {
 pub(super) struct Journal(Arc<Mutex<Vec<String>>>);
 
 impl Journal {
-    fn add(&self, event: &str) {
+    pub(super) fn add(&self, event: &str) {
         self.0.lock().unwrap().push(event.to_owned());
     }
 
@@ -203,6 +203,8 @@ pub(super) struct TestMachine {
     fail: Fail,
     shutdown: watch::Sender<bool>,
     broken: watch::Sender<bool>,
+    /// Whether the guest answers. It does not unless told to.
+    ready: watch::Sender<bool>,
     /// Keeps the guest ends open for as long as a real `tart` would.
     links: Rc<RefCell<Vec<UnixDatagram>>>,
 }
@@ -214,12 +216,17 @@ impl TestMachine {
             fail,
             shutdown: watch::Sender::new(fail == Fail::VmExit),
             broken: watch::Sender::new(false),
+            ready: watch::Sender::new(false),
             links: Rc::default(),
         }
     }
 
     pub(super) fn shut_down(&self) {
         self.shutdown.send_replace(true);
+    }
+
+    pub(super) fn answer(&self) {
+        self.ready.send_replace(true);
     }
 
     pub(super) fn break_network(&self) {
@@ -282,5 +289,10 @@ impl Machine for &TestMachine {
             journal: self.journal.clone(),
             fails: self.fail == Fail::VmExit,
         })
+    }
+
+    async fn wait_ready(&self, _name: &VmName) {
+        self.journal.add("waiting for the guest");
+        let _ = self.ready.subscribe().wait_for(|&ready| ready).await;
     }
 }

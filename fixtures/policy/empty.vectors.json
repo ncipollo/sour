@@ -1,0 +1,4 @@
+[
+  { "host": "github.com", "port": 443, "allowed": false },
+  { "host": "127.0.0.1", "port": 80, "allowed": false }
+]

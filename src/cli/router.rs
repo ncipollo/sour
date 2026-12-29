@@ -57,7 +57,7 @@ mod tests {
             &["sour", "run"][..],
             &["sour", "doctor"],
             &["sour", "image", "build"],
-            &["sour", "policy", "check"],
+            &["sour", "policy", "check", "policy.toml"],
         ] {
             assert!(Cli::try_parse_from(args).is_ok(), "{args:?} should parse");
         }

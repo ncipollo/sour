@@ -1,0 +1,21 @@
+version = 1
+
+[[allow]]
+host = "github.com"
+
+[[allow]]
+host = "*.githubusercontent.com"
+
+[[allow]]
+host = "Example.ORG."
+ports = [80, 443]
+
+[[allow]]
+host = "bücher.example"
+
+[[allow]]
+host = "203.0.113.7"
+
+[[allow]]
+host = "[2001:DB8:0::1]"
+ports = [8443]

@@ -22,7 +22,8 @@ out: read [what is enforced](#how-it-works-and-what-it-protects-against) and the
   [own instructions](https://tart.run/quick-start/).
 - [mitmproxy](https://github.com/mitmproxy/mitmproxy) 12.0.0 or later, installed by you with its
   [own instructions](https://docs.mitmproxy.org/stable/overview/installation/).
-- Disk space for the golden image: the download is about 34 GB for `base` and 70 GB for `xcode`.
+- Disk space for the golden image: the download is about 34 GB for `base` and 70 GB for `xcode`
+  (less for some older [macOS versions](docs/image.md#macos-versions)).
 
 No root, `sudo` rule or firewall change is needed.
 
@@ -122,7 +123,8 @@ license does not allow redistributing it.
 | Flag | Default | Meaning |
 |---|---|---|
 | `--flavor <base\|xcode>` | `base` | The upstream image to start from. |
-| `--name <name>` | `sour-golden-<flavor>` | Name of the local image. |
+| `--os <version>` | `golden-gate` | [macOS version](docs/image.md#macos-versions): `sonoma`, `sequoia`, `tahoe` or `golden-gate`. Only `golden-gate` is tested. |
+| `--name <name>` | `sour-golden-<flavor>` | Name of the local image. For another version, `sour-golden-<os>-<flavor>`. |
 | `--yes` | off | Replace an existing image without asking. |
 
 Exit status is 0 on success, 1 on failure and 2 for bad arguments.

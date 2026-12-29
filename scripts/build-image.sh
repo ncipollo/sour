@@ -7,13 +7,15 @@ set -euo pipefail
 
 readonly PROXY_HOST=198.18.0.1
 readonly PROXY_PORT=8080
-readonly UPSTREAM=ghcr.io/cirruslabs/macos-golden-gate
+readonly UPSTREAM=ghcr.io/cirruslabs/macos
+readonly DEFAULT_OS=golden-gate
 # Free space needed beyond the download, for the unpacked image and what provisioning writes.
 readonly CACHED_SPACE_GB=10
 readonly BOOT_TIMEOUT_SECONDS=300
 
 SOUR=${SOUR_BIN:-sour}
 flavor=base
+os=$DEFAULT_OS
 name=
 assume_yes=0
 building=
@@ -21,10 +23,12 @@ boot_pid=
 
 usage() {
     cat <<USAGE
-Usage: build-image.sh [--flavor base|xcode] [--name NAME] [--yes]
+Usage: build-image.sh [--flavor base|xcode] [--os VERSION] [--name NAME] [--yes]
 
   --flavor  Upstream image to start from (default: base)
-  --name    Name of the local image (default: sour-golden-<flavor>)
+  --os      macOS version: sonoma, sequoia, tahoe or golden-gate (default: golden-gate)
+  --name    Name of the local image (default: sour-golden-<flavor>, or
+            sour-golden-<os>-<flavor> for a version other than golden-gate)
   --yes     Replace an existing image without asking
 USAGE
 }
@@ -48,6 +52,11 @@ parse_arguments() {
             flavor=$2
             shift 2
             ;;
+        --os)
+            [ $# -ge 2 ] || usage_error "--os needs a value"
+            os=$2
+            shift 2
+            ;;
         --name)
             [ $# -ge 2 ] || usage_error "--name needs a value"
             name=$2
@@ -68,7 +77,13 @@ parse_arguments() {
     base | xcode) ;;
     *) usage_error "unknown flavor: $flavor" ;;
     esac
-    name=${name:-sour-golden-$flavor}
+    case $os in
+    sonoma | sequoia | tahoe | golden-gate) ;;
+    *) usage_error "unknown macOS version: $os" ;;
+    esac
+    local default_name=sour-golden-$os-$flavor
+    [ "$os" != "$DEFAULT_OS" ] || default_name=sour-golden-$flavor
+    name=${name:-$default_name}
     case $name in
     -* | sour-run-* | *[!A-Za-z0-9._-]*) usage_error "unusable image name: $name" ;;
     esac
@@ -87,9 +102,16 @@ free_space_gb() {
 # Says how much will be downloaded and stops early if it cannot fit.
 check_space() {
     local download required free
-    case $flavor in
-    base) download=34 required=50 ;;
-    xcode) download=70 required=100 ;;
+    # Compressed sizes from the registry; older versions unpack to larger disks.
+    case $os-$flavor in
+    sonoma-base) download=22 required=60 ;;
+    sequoia-base) download=25 required=60 ;;
+    tahoe-base) download=27 required=60 ;;
+    golden-gate-base) download=34 required=50 ;;
+    sonoma-xcode) download=63 required=150 ;;
+    sequoia-xcode) download=68 required=150 ;;
+    tahoe-xcode) download=70 required=150 ;;
+    golden-gate-xcode) download=70 required=100 ;;
     esac
     if tart list --source oci --quiet | grep -qxF -- "$source_image"; then
         required=$CACHED_SPACE_GB
@@ -223,7 +245,7 @@ install_image() {
 
 main() {
     parse_arguments "$@"
-    source_image=$UPSTREAM-$flavor:latest
+    source_image=$UPSTREAM-$os-$flavor:latest
     check_space
     confirm_replace
     local ca

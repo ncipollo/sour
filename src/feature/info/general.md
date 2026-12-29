@@ -1,0 +1,44 @@
+# sour: general
+
+`sour` runs a disposable macOS VM whose only way out to the network is a proxy on the host Mac that
+enforces a deny-by-default list of destinations. Each run clones a fresh VM from a local golden
+image, logs every request, and deletes the VM afterwards. No root or `sudo` is needed on the host.
+
+## Commands
+
+| Command | Does | Details |
+|---|---|---|
+| `sour doctor` | Check the prerequisites | `sour info setup` |
+| `sour image build` | Build the golden VM image | `sour info image` |
+| `sour policy check <file>` | Validate a network policy | `sour info policy` |
+| `sour run --policy <file>` | Run a VM behind the policy | `sour info run` |
+| `sour info [topic]` | Print this documentation (alias `sour instructions`) | |
+
+## Workflow, from a fresh Mac
+
+1. Install `sour`, Tart and mitmproxy, then run `sour doctor`: `sour info setup`.
+2. Build the golden image, once: `sour info image`.
+3. Write a policy file and check it: `sour info policy`. For API keys: `sour info secrets`.
+4. Run a VM, work in it with `tart exec`, shut it down: `sour info run`.
+5. Read what was allowed and denied: `sour info logs`.
+
+## Exit status
+
+0 is success, 1 is any failure (with a `sour: ...` line on stderr) and 2 is bad arguments.
+
+## Safety rules
+
+- **Never publish a golden image**: do not push it to a registry or share it. The macOS license does
+  not allow redistribution.
+- **A `cmd:` reference in a policy runs a command on the host**, with the user's permissions. Read a
+  policy you did not write before running it.
+- Allowed destinations are a data path: anything the VM can read can be sent to them. Allow as
+  little as possible, and ask the user before adding destinations they did not ask for.
+- Do not work around the proxy. A destination that is not in the policy is meant to be unreachable.
+
+## Limits
+
+- Only HTTP and HTTPS work: no SSH (including git over SSH), raw TCP, UDP or DNS.
+- Apps that pin certificates or ignore the system proxy do not work, including some Apple services.
+- No host directories, clipboard or audio are shared with the VM.
+- Apple allows at most two running macOS VMs per Mac.

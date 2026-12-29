@@ -21,7 +21,7 @@ out: read [what is enforced](#how-it-works-and-what-it-protects-against) and the
 - [Tart](https://github.com/openai/tart) 2.41.0 or later, installed by you with its
   [own instructions](https://tart.run/quick-start/).
 - [mitmproxy](https://github.com/mitmproxy/mitmproxy) 12.0.0 or later, installed by you with its
-  [own instructions](https://docs.mitmproxy.org/stable/overview-installation/).
+  [own instructions](https://docs.mitmproxy.org/stable/overview/installation/).
 - Disk space for the golden image: the download is about 34 GB for `base` and 70 GB for `xcode`.
 
 No root, `sudo` rule or firewall change is needed.
@@ -77,6 +77,14 @@ A VM window opens. Use it as you like, then shut it down from inside or press Ct
 terminal. The VM is deleted and the path of the log is printed.
 
 ## Usage
+
+**Setting up an agent?** Point it at `sour info`, which documents installing, configuring and running
+`sour` without a person at the keyboard.
+
+### `sour info [topic]`
+
+Prints that documentation; without a topic it lists them. `sour instructions` is the same command.
+An unknown topic exits with status 2.
 
 ### `sour run --policy <file>`
 

@@ -32,5 +32,9 @@ target
 *.sln
 *.sw?
 
+# Python
+__pycache__/
+.pytest_cache/
+
 # Claude
 .claude/settings.local.json

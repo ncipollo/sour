@@ -163,3 +163,21 @@ async fn refuses_a_config_file_and_a_public_address() {
     let error = fixture.start(&backend).await.unwrap_err();
     assert!(matches!(error, ProxyError::NotLoopback(_)), "{error}");
 }
+
+/// Run by hand with `cargo test real_mitmdump -- --ignored`.
+#[tokio::test]
+#[ignore = "needs mitmdump"]
+async fn real_mitmdump_reports_ready_with_the_embedded_addon() {
+    let fixture = fixture();
+    let mut handle = Mitmdump::default()
+        .start(fixture.config.clone())
+        .await
+        .unwrap();
+    assert!(handle.ca_cert_path().is_file());
+    std::net::TcpStream::connect(handle.listen_addr()).unwrap();
+    let running = time::timeout(Duration::from_secs(3), handle.wait_exit()).await;
+    assert!(running.is_err(), "{running:?}");
+    let address = handle.listen_addr();
+    handle.stop().await;
+    assert!(std::net::TcpStream::connect(address).is_err());
+}

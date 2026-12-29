@@ -1,10 +1,387 @@
-"""Placeholder until the policy addon is written (issue #7).
+"""The mitmproxy addon that enforces a compiled sour policy.
 
-It stops mitmproxy at once and never reports ready, so `sour` cannot run an unenforcing proxy.
+mitmproxy logs an exception raised by a hook and then carries on with the request, so every hook
+here fails closed. The matching rules are the ones in docs/policy.md, and the log format is in
+docs/log.md.
 """
 
-from mitmproxy import ctx
+import asyncio
+import functools
+import hashlib
+import inspect
+import ipaddress
+import json
+import os
+import re
+from datetime import datetime, timezone
+
+from mitmproxy import ctx, http
+
+BLOCKED = "sour: blocked by network policy"
+DEFAULT_PORTS = {"http": 80, "https": 443}
+LABEL = re.compile(r"[a-z0-9_-]{1,63}")
+NAT64 = ipaddress.ip_network("64:ff9b::/96")
 
 
-def running():
-    ctx.master.shutdown()
+class BlockedAddress(OSError):
+    pass
+
+
+def parse_host(host):
+    """Normalizes a host as it appears on the wire. Returns a name, an address, or None."""
+    if not host.isascii() or "%" in host:
+        return None
+    try:
+        if host.startswith("["):
+            return ipaddress.IPv6Address(host[1:-1]) if host.endswith("]") else None
+        if ":" in host:
+            return ipaddress.IPv6Address(host)
+        name = host.removesuffix(".").lower()
+        if len(name) > 253 or not all(LABEL.fullmatch(part) for part in name.split(".")):
+            return None
+        last = name.rsplit(".", 1)[-1]
+        # Resolvers read names ending in a number (127.1, 0x7f000001) as IPv4 addresses.
+        if re.fullmatch(r"0x[0-9a-f]*|[0-9]+", last):
+            return ipaddress.IPv4Address(name)
+        return name
+    except ValueError:
+        return None
+
+
+def is_public(address):
+    address = ipaddress.ip_address(address)
+    if address.version == 6:
+        if address.ipv4_mapped:
+            address = address.ipv4_mapped
+        elif address in NAT64:
+            address = ipaddress.IPv4Address(address.packed[-4:])
+        elif address.is_site_local:
+            return False
+    return address.is_global and not address.is_multicast
+
+
+class Policy:
+    """The compiled policy. Anything unexpected in it is an error."""
+
+    def __init__(self, data):
+        document = json.loads(data)
+        if set(document) != {"version", "allow"} or type(document["version"]) is not int:
+            raise ValueError("not a compiled policy")
+        if document["version"] != 1:
+            raise ValueError("unsupported policy version")
+        self.rules = [self._rule(rule) for rule in document["allow"]]
+
+    @staticmethod
+    def _rule(rule):
+        if set(rule) != {"match", "host", "ports"}:
+            raise ValueError("unexpected keys in a rule")
+        kind, host, ports = rule["match"], parse_host(rule["host"]), rule["ports"]
+        expected = {"exact": str, "subdomain": str, "ip": ipaddress._BaseAddress}
+        if not isinstance(host, expected[kind]):
+            raise ValueError("invalid host in a rule")
+        if not ports or not all(type(p) is int and 0 < p < 65536 for p in ports):
+            raise ValueError("invalid ports in a rule")
+        return kind, host, ports
+
+    def match(self, host, port):
+        """Returns the rule that allows the destination, as text, or None to deny it."""
+        host = parse_host(host)
+        if host is None:
+            return None
+        for kind, rule_host, ports in self.rules:
+            if port not in ports:
+                continue
+            if kind == "subdomain":
+                if isinstance(host, str) and host.endswith("." + rule_host):
+                    return "*." + rule_host
+            elif host == rule_host:
+                return str(rule_host)
+        return None
+
+    def may_connect(self, address, port):
+        """Whether a resolved address may be contacted: public, or listed itself."""
+        return is_public(address) or self.match(address, port) is not None
+
+
+def wire_host(host):
+    # mitmproxy decodes punycode names to Unicode; match what was actually sent.
+    return host if host.isascii() else host.encode("idna").decode("ascii")
+
+
+def block(flow):
+    """Stops an HTTP request, with an explanation where that is possible."""
+    request = flow.request
+    if request.stream:
+        # mitmproxy cannot answer a request whose body it is streaming.
+        flow.kill()
+        return
+    message = f"{BLOCKED}: {request.host!r} port {request.port}\n"
+    flow.response = http.Response.make(403, message, {"content-type": "text/plain"})
+
+
+def stop(target):
+    """Blocks whatever a failed hook was handling: a flow, or connection data."""
+    if isinstance(target, http.HTTPFlow):
+        if target.response is None or target.request.method == "CONNECT":
+            block(target)
+        elif target.killable:
+            target.kill()
+        return
+    server = getattr(target, "server_conn", None) or getattr(target, "server", None)
+    if server is None and hasattr(target, "context"):
+        server = target.context.server
+    if server is not None:
+        server.error = BLOCKED
+    for message in getattr(target, "messages", []):
+        message.content = b""
+    if getattr(target, "killable", False):
+        target.kill()
+
+
+def fail_closed(hook):
+    def failed(self, target, error):
+        try:
+            # Only the type: messages can quote headers.
+            self.log("error", reason=f"{hook.__name__}: {type(error).__name__}")
+        finally:
+            stop(target)
+
+    if inspect.iscoroutinefunction(hook):
+
+        async def wrapper(self, target):
+            try:
+                await hook(self, target)
+            except Exception as error:
+                failed(self, target, error)
+
+    else:
+
+        def wrapper(self, target):
+            try:
+                hook(self, target)
+            except Exception as error:
+                failed(self, target, error)
+
+    return functools.wraps(hook)(wrapper)
+
+
+class SourPolicy:
+    def __init__(self):
+        self.policy = None  # Until it is loaded, everything is denied.
+        self.log_file = None
+        self.tunnels = {}  # Client connection id -> the destination its CONNECT was allowed.
+
+    def load(self, loader):
+        loader.add_option("sour_policy", str, "", "Path of the compiled policy.")
+        loader.add_option("sour_log", str, "", "Path of the decision log.")
+
+    def running(self):
+        try:
+            self.start()
+        except BaseException as error:
+            try:
+                self.log("error", reason=f"cannot start: {type(error).__name__}: {error}")
+            finally:
+                print(f"sour: cannot start the policy addon: {error}", flush=True)
+                # Exit at once, rather than serve without a policy.
+                os._exit(1)
+
+    def start(self):
+        options = ctx.options
+        self.log_file = open(options.sour_log, "a", encoding="utf-8")
+        weakened = [
+            name
+            for name in ("ignore_hosts", "allow_hosts", "tcp_hosts", "udp_hosts",
+                         "ssl_insecure", "rawtcp", "onboarding")
+            if getattr(options, name)
+        ]
+        if weakened or list(options.mode) != ["regular"]:
+            raise ValueError(f"unsafe proxy options: {weakened or options.mode}")
+        with open(options.sour_policy, "rb") as file:
+            data = file.read()
+        self.policy = Policy(data)
+        self.guard_resolver(asyncio.get_running_loop())
+        addresses = ctx.master.addons.get("proxyserver").listen_addrs()
+        if not addresses or not all(ipaddress.ip_address(a[0]).is_loopback for a in addresses):
+            raise ValueError("the proxy is not listening on loopback only")
+        self.log("ready", policy_sha256=hashlib.sha256(data).hexdigest(), port=addresses[0][1])
+
+    def guard_resolver(self, loop):
+        """Checks addresses at the moment they are looked up for a connection, so that a name
+        cannot lead to the host or the local network."""
+        resolve = loop.getaddrinfo
+
+        async def guarded(host, port, **options):
+            results = await resolve(host, port, **options)
+            if not all(self.policy.may_connect(r[4][0], port) for r in results):
+                raise BlockedAddress(f"{BLOCKED}: the name resolves to a non-public address")
+            return results
+
+        loop.getaddrinfo = guarded
+
+    def log(self, event, **fields):
+        if self.log_file is None:
+            return
+        time = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+        line = {"ts": time, "event": event, **fields}
+        self.log_file.write(json.dumps(line) + "\n")
+        self.log_file.flush()
+
+    def log_flow(self, event, flow, **fields):
+        request = flow.request
+        path = "" if request.method == "CONNECT" else re.split(r"[?#]", request.path)[0]
+        self.log(
+            event,
+            method=request.method,
+            scheme=None if request.method == "CONNECT" else request.scheme,
+            host=request.host,
+            port=request.port,
+            path=path[:2048],
+            **fields,
+        )
+
+    def refusal(self, flow):
+        """Why the request's destination is not allowed, or None with the matching rule."""
+        request = flow.request
+        host, port = wire_host(request.host), request.port
+        rule = self.policy and self.policy.match(host, port)
+        if not rule:
+            return "not in policy", None
+        tunnel = self.tunnels.get(flow.client_conn.id)
+        if request.method == "CONNECT":
+            return ("CONNECT inside a tunnel" if tunnel else None), rule
+        destination = (parse_host(host), port)
+        if tunnel and tunnel != destination:
+            return "differs from the CONNECT destination", None
+        if not self.names_match(request, destination):
+            return "Host header names another destination", None
+        sni = flow.client_conn.sni
+        if sni and parse_host(wire_host(sni)) != destination[0]:
+            return "TLS server name differs from the destination", None
+        return None, rule
+
+    @staticmethod
+    def names_match(request, destination):
+        headers = request.headers.get_all("host")
+        if len(headers) > 1:
+            return False
+        default = DEFAULT_PORTS.get(request.scheme)
+        for authority in filter(None, [*headers, request.authority]):
+            parts = re.fullmatch(r"(\[[^\]]*\]|[^:]*)(?::([0-9]{1,5}))?", authority)
+            if not parts:
+                return False
+            named = (parse_host(wire_host(parts[1])), int(parts[2] or default or 0))
+            if named != destination:
+                return False
+        return True
+
+    async def decide(self, flow):
+        """Allows or blocks a request, logging a denial. Returns whether it is allowed."""
+        reason, rule = self.refusal(flow)
+        if reason is None:
+            # Only now that the name is allowed may it be looked up.
+            try:
+                await asyncio.get_running_loop().getaddrinfo(flow.request.host, flow.request.port)
+            except BlockedAddress:
+                reason = "resolves to a non-public address"
+            except OSError:
+                pass  # Connecting will fail and report it.
+        if reason is None:
+            flow.metadata["sour_rule"] = rule
+            return True
+        flow.metadata.pop("sour_rule", None)
+        flow.metadata["sour_denied"] = True
+        self.log_flow("deny", flow, status=403, reason=reason)
+        block(flow)
+        return False
+
+    @fail_closed
+    async def http_connect(self, flow):
+        if await self.decide(flow):
+            destination = parse_host(wire_host(flow.request.host)), flow.request.port
+            self.tunnels[flow.client_conn.id] = destination
+            self.log_allowed(flow, None, None)
+
+    @fail_closed
+    async def requestheaders(self, flow):
+        await self.decide(flow)
+
+    @fail_closed
+    async def request(self, flow):
+        if not flow.metadata.get("sour_denied"):
+            await self.decide(flow)
+
+    @fail_closed
+    def response(self, flow):
+        length = flow.response.headers.get("content-length", "")
+        if flow.response.raw_content is not None:
+            size = len(flow.response.raw_content)
+        else:
+            size = int(length) if length.isdecimal() else None
+        self.log_allowed(flow, flow.response.status_code, size)
+
+    @fail_closed
+    def error(self, flow):
+        self.log_allowed(flow, None, None)
+
+    def log_allowed(self, flow, status, size):
+        rule = flow.metadata.pop("sour_rule", None)
+        if rule is not None:
+            self.log_flow("allow", flow, status=status, bytes=size, rule=rule)
+
+    def client_disconnected(self, client):
+        self.tunnels.pop(client.id, None)
+
+    @fail_closed
+    def server_connect(self, data):
+        """Every outbound connection passes here, however mitmproxy came to open it."""
+        host, port = data.server.address[:2]
+        if not (self.policy and self.policy.match(wire_host(host), port)):
+            data.server.error = BLOCKED
+            self.log("deny", host=host, port=port, reason="connection not in policy")
+
+    @fail_closed
+    def server_connect_error(self, data):
+        if "non-public address" in (data.server.error or ""):
+            host, port = data.server.address[:2]
+            self.log("deny", host=host, port=port, reason="resolves to a non-public address")
+
+    @fail_closed
+    def tls_clienthello(self, data):
+        # Send the authorized name upstream, not whatever name the client asked for.
+        data.context.server.sni = data.context.server.address[0]
+
+    @fail_closed
+    def tls_failed_client(self, data):
+        # The connection just fails. It is never passed through without interception.
+        host, port = (data.context.server.address or (None, None))[:2]
+        self.log("tls_failed", host=host, port=port, sni=data.conn.sni)
+
+    def refuse_protocol(self, flow, protocol):
+        address = flow.server_conn.address or (None, None)
+        self.log("blocked_protocol", host=address[0], port=address[1], reason=protocol)
+        stop(flow)
+
+    @fail_closed
+    def tcp_start(self, flow):
+        self.refuse_protocol(flow, "tcp")
+
+    @fail_closed
+    def udp_start(self, flow):
+        self.refuse_protocol(flow, "udp")
+
+    @fail_closed
+    def dns_request(self, flow):
+        self.refuse_protocol(flow, "dns")
+
+    # mitmproxy does not check for a killed flow after tcp_start, so the data is dropped too.
+    @fail_closed
+    def tcp_message(self, flow):
+        flow.messages[-1].content = b""
+
+    @fail_closed
+    def udp_message(self, flow):
+        flow.messages[-1].content = b""
+
+
+addons = [SourPolicy()]

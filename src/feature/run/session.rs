@@ -1,6 +1,7 @@
 //! What a run has created, so that all of it can be taken down again.
 
 use std::fs::File;
+use std::future;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -14,7 +15,7 @@ use crate::feature::proxy::{Proxy, ProxyConfig, ProxyHandle};
 use crate::feature::run::RunError;
 use crate::feature::run::machine::{Machine, Network, Vm};
 use crate::feature::run::plan::Plan;
-use crate::feature::vm::{RunOptions, Vms};
+use crate::feature::vm::{RunOptions, VmName, Vms};
 
 /// How long `tart run` gets to end after its VM was stopped.
 const EXIT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -22,6 +23,7 @@ const EXIT_TIMEOUT: Duration = Duration::from_secs(30);
 pub(super) struct Session<'a, H, N, V> {
     vms: Vms<'a>,
     plan: &'a Plan,
+    notify: &'a dyn Fn(&str),
     proxy: Option<H>,
     network: Option<N>,
     vm: Option<V>,
@@ -30,10 +32,15 @@ pub(super) struct Session<'a, H, N, V> {
 }
 
 impl<'a, H: ProxyHandle, N: Network, V: Vm> Session<'a, H, N, V> {
-    pub(super) fn new(runner: &'a dyn CommandRunner, plan: &'a Plan) -> Self {
+    pub(super) fn new(
+        runner: &'a dyn CommandRunner,
+        plan: &'a Plan,
+        notify: &'a dyn Fn(&str),
+    ) -> Self {
         Self {
             vms: Vms::new(runner),
             plan,
+            notify,
             proxy: None,
             network: None,
             vm: None,
@@ -53,7 +60,8 @@ impl<'a, H: ProxyHandle, N: Network, V: Vm> Session<'a, H, N, V> {
         // Lets a signal that arrived while cloning stop the run before the VM starts.
         task::yield_now().await;
         self.boot(machine, listen)?;
-        self.wait().await
+        (self.notify)(&format!("started VM {}", self.plan.vm.name().as_str()));
+        self.wait(machine).await
     }
 
     async fn start_proxy<P: Proxy<Handle = H>>(
@@ -88,7 +96,7 @@ impl<'a, H: ProxyHandle, N: Network, V: Vm> Session<'a, H, N, V> {
         Ok(())
     }
 
-    async fn wait(&mut self) -> Result<(), RunError> {
+    async fn wait<M: Machine>(&mut self, machine: &M) -> Result<(), RunError> {
         let (Some(proxy), Some(network), Some(vm)) =
             (&mut self.proxy, &mut self.network, &mut self.vm)
         else {
@@ -101,6 +109,7 @@ impl<'a, H: ProxyHandle, N: Network, V: Vm> Session<'a, H, N, V> {
             exit = vm.wait() => exit.map_err(|status| vm_error(&status, &log)),
             status = proxy.wait_exit() => Err(RunError::ProxyDied(status)),
             reason = network.wait_failure() => Err(RunError::NetworkDied(reason)),
+            never = announce_ready(machine, self.plan.vm.name(), self.notify) => never,
         }
     }
 
@@ -146,6 +155,13 @@ impl<'a, H: ProxyHandle, N: Network, V: Vm> Session<'a, H, N, V> {
             reason: error.to_string(),
         })
     }
+}
+
+/// Reports when the guest can be reached. Never resolves, so it cannot end a run.
+async fn announce_ready<M: Machine, T>(machine: &M, name: &VmName, notify: &dyn Fn(&str)) -> T {
+    machine.wait_ready(name).await;
+    notify("VM ready");
+    future::pending().await
 }
 
 /// Adds what `tart` said, such as that two VMs are already running.

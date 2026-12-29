@@ -22,29 +22,26 @@ A VM window opens. Shut the VM down from inside, or press Ctrl-C in the terminal
 
 ## For an agent
 
-Run `sour` in the background. It does not print the VM's name, but the name contains its process id:
-`sour-run-<pid>-<random>`.
+Run `sour` in the background. Once it has started the VM it prints `sour: started VM <name>` on
+stderr, and once `tart exec` can reach the guest it prints `sour: VM ready`.
 
 ```sh
 sour run --policy policy.toml --headless 2>sour.err &
 pid=$!
 
-# Wait for the VM to exist, then for its guest agent. Both loops stop if sour exits.
-vm=
-while [ -z "$vm" ] && kill -0 "$pid" 2>/dev/null; do
-  sleep 2
-  vm=$(tart list --source local --quiet | grep "^sour-run-$pid-")
-done
-until tart exec "$vm" true 2>/dev/null; do
+# Wait for the guest. The loop stops if sour exits.
+until grep -q '^sour: VM ready$' sour.err; do
   kill -0 "$pid" 2>/dev/null || break
   sleep 2
 done
+vm=$(sed -n 's/^sour: started VM //p' sour.err)
 sleep 10   # let the login session settle
 echo "$vm"
 ```
 
-If `sour` exited, the reason is in `sour.err`. If each command you issue starts a new shell, save
-`$pid` and `$vm` and set them again in later commands.
+If `sour` exited, the reason is in `sour.err`. `VM ready` never appears for an image without the
+Tart guest agent, so put a time limit on the wait. If each command you issue starts a new shell,
+save `$pid` and `$vm` and set them again in later commands.
 
 ### Run commands in the VM
 

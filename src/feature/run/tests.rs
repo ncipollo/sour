@@ -53,6 +53,7 @@ impl Fixture {
             platform: Platform::new("macos", "aarch64"),
             data_dir: Some(self.dir.path().join("data")),
             variables: &|name| (name == "KEY").then(|| "hunter2".into()),
+            notify: &|message| self.journal.add(&format!("said {message}")),
         };
         let signals = Signals::from_channel(self.signal.subscribe());
         execute(&env, &self.request, signals).await
@@ -60,8 +61,13 @@ impl Fixture {
 
     /// Runs, and calls `event` once the VM is up.
     async fn run_until_booted(&self, event: impl FnOnce()) -> Result<(), RunError> {
+        self.run_until("tart run", event).await
+    }
+
+    /// Runs, and calls `event` once the journal has an entry starting with `entry`.
+    async fn run_until(&self, entry: &str, event: impl FnOnce()) -> Result<(), RunError> {
         let trigger = async {
-            while !self.journal.contains("tart run") {
+            while !self.journal.events().iter().any(|e| e.starts_with(entry)) {
                 task::yield_now().await;
             }
             event();
@@ -102,6 +108,69 @@ async fn runs_in_order_and_cleans_up_after_a_shutdown() {
             "proxy stopped",
         ],
     );
+}
+
+/// What `sour` told the user.
+fn said(journal: &Journal) -> Vec<String> {
+    let events = journal.events();
+    let said = events
+        .iter()
+        .filter_map(|event| event.strip_prefix("said "));
+    said.map(str::to_owned).collect()
+}
+
+#[tokio::test]
+async fn names_the_vm_and_says_when_it_is_ready() {
+    for headless in [true, false] {
+        let mut fixture = Fixture::new(Fail::Nothing);
+        fixture.request.headless = headless;
+        fixture.machine.answer();
+        fixture
+            .run_until("said VM ready", || fixture.machine.shut_down())
+            .await
+            .unwrap();
+        let said = said(&fixture.journal);
+        assert!(said[0].starts_with("started VM sour-run-"), "{said:?}");
+        assert_eq!(said[1..], ["VM ready"]);
+        assert_order(&fixture.journal, &["tart run", "waiting for the guest"]);
+        assert_order(&fixture.journal, &FULL_TEARDOWN);
+    }
+}
+
+#[tokio::test]
+async fn a_guest_that_never_answers_does_not_hold_up_the_run() {
+    let fixture = Fixture::new(Fail::Nothing);
+    fixture
+        .run_until("waiting for the guest", || fixture.machine.shut_down())
+        .await
+        .unwrap();
+    assert!(!said(&fixture.journal).contains(&"VM ready".to_owned()));
+    assert_order(&fixture.journal, &FULL_TEARDOWN);
+}
+
+type Event = fn(&Fixture);
+
+#[tokio::test]
+async fn failures_are_noticed_while_waiting_for_the_guest() {
+    let cases: [(Event, &str); 3] = [
+        (|f| f.proxy.crash(), "the proxy stopped"),
+        (|f| f.machine.break_network(), "the network failed"),
+        (
+            |f| {
+                f.signal.send_replace(true);
+            },
+            "interrupted",
+        ),
+    ];
+    for (event, message) in cases {
+        let fixture = Fixture::new(Fail::Nothing);
+        let error = fixture
+            .run_until("waiting for the guest", || event(&fixture))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains(message), "{error}");
+        assert_order(&fixture.journal, &FULL_TEARDOWN);
+    }
 }
 
 #[tokio::test]

@@ -98,6 +98,17 @@ Runs a throwaway VM until it shuts down, something fails, or you interrupt it.
 | `--keep-vm` | off | Stop the VM but do not delete it, for debugging. |
 | `--remove-leftovers` | off | First delete VMs that crashed runs left behind. Without it they are only listed. |
 
+`sour run` prints these two lines on stderr, so that scripts know which VM to use with
+`tart exec` and when:
+
+```
+sour: started VM sour-run-<pid>-<random>
+sour: VM ready
+```
+
+The second appears once the Tart guest agent answers. An image without the agent runs as usual but
+never prints it.
+
 The VM is not created until the proxy has loaded the policy. If the proxy or the virtual network
 fails, the VM is stopped. Exit status is 0 when the VM shut down cleanly, 1 for any failure,
 including an interrupt, and 2 for bad arguments.

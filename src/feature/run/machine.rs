@@ -5,12 +5,20 @@ use std::io;
 use std::net::SocketAddr;
 use std::os::unix::net::UnixDatagram;
 use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
 
+use tokio::process::Command;
 use tokio::task::{self, JoinHandle};
+use tokio::time;
 
 use crate::feature::network::{NetworkError, VirtualNetwork};
-use crate::feature::vm::RunOptions;
 use crate::feature::vm::tart::TART;
+use crate::feature::vm::{RunOptions, VmName};
+
+const READY_INTERVAL: Duration = Duration::from_secs(2);
+/// Keeps one hung `tart exec` from hiding that the guest has come up.
+const READY_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(super) trait Network {
     /// Resolves if the network fails.
@@ -31,6 +39,9 @@ pub(super) trait Machine {
     fn network(&self, proxy: SocketAddr) -> Result<(Self::Network, UnixDatagram), NetworkError>;
 
     fn boot(&self, options: RunOptions) -> io::Result<Self::Vm>;
+
+    /// Resolves once `tart exec` reaches the guest, which may be never. Safe to cancel.
+    fn wait_ready(&self, name: &VmName) -> impl Future<Output = ()>;
 }
 
 pub(super) struct SystemMachine;
@@ -57,6 +68,28 @@ impl Machine for SystemMachine {
             group,
         })
     }
+
+    async fn wait_ready(&self, name: &VmName) {
+        while !guest_answers(name).await {
+            time::sleep(READY_INTERVAL).await;
+        }
+    }
+}
+
+/// Not through `CommandRunner`, which would block the run while the command is under way.
+async fn guest_answers(name: &VmName) -> bool {
+    let status = Command::new(TART)
+        .args(["exec", name.as_str(), "true"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        // As with `tart run`, a terminal's Ctrl-C should reach only `sour`.
+        .process_group(0)
+        .kill_on_drop(true)
+        .status();
+    time::timeout(READY_ATTEMPT_TIMEOUT, status)
+        .await
+        .is_ok_and(|status| status.is_ok_and(|status| status.success()))
 }
 
 impl Network for VirtualNetwork {

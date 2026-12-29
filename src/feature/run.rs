@@ -52,6 +52,8 @@ struct Env<'a, P, M> {
     data_dir: Option<PathBuf>,
     /// The host's environment, where secrets can come from.
     variables: &'a Variables<'a>,
+    /// Tells the user how the run is going.
+    notify: &'a dyn Fn(&str),
 }
 
 /// Runs a VM until it shuts down, something fails, or `sour` is told to stop.
@@ -67,6 +69,7 @@ pub fn run(request: &RunRequest) -> Result<(), RunError> {
             platform: Platform::current(),
             data_dir: data_dir(),
             variables: &host_variable,
+            notify: &print_notice,
         };
         execute(&env, request, signals).await
     })
@@ -74,6 +77,10 @@ pub fn run(request: &RunRequest) -> Result<(), RunError> {
 
 fn host_variable(name: &str) -> Option<OsString> {
     env::var_os(name)
+}
+
+fn print_notice(message: &str) {
+    eprintln!("sour: {message}");
 }
 
 async fn execute<P: Proxy, M: Machine>(
@@ -87,7 +94,7 @@ async fn execute<P: Proxy, M: Machine>(
         () = signals.received() => Err(RunError::Interrupted),
         plan = Plan::prepare(env, request) => plan,
     }?;
-    let mut session = Session::new(env.runner, &plan);
+    let mut session = Session::new(env.runner, &plan, env.notify);
     // Losing this race drops the launch where it stands; what it created stays in the session.
     let outcome = tokio::select! {
         biased;

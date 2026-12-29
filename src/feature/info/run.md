@@ -1,0 +1,91 @@
+# sour: run
+
+`sour run --policy <file>` clones the golden image, starts the VM behind the proxy, and **blocks
+until the VM shuts down**, something fails, or `sour` is signalled. Then it deletes the VM. The VM is
+not created until the proxy has loaded the policy.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--policy <file>` | required | The network policy (`sour info policy`). |
+| `--image <name>` | `sour-golden-base` | The golden image to clone. |
+| `--headless` | off | Run without a window. |
+| `--keep-vm` | off | Stop the VM but do not delete it, for debugging. |
+| `--remove-leftovers` | off | First delete VMs that crashed runs left behind. Without it they are only listed. |
+
+## For a person
+
+```sh
+sour run --policy policy.toml
+```
+
+A VM window opens. Shut the VM down from inside, or press Ctrl-C in the terminal.
+
+## For an agent
+
+Run `sour` in the background. It does not print the VM's name, but the name contains its process id:
+`sour-run-<pid>-<random>`.
+
+```sh
+sour run --policy policy.toml --headless 2>sour.err &
+pid=$!
+
+# Wait for the VM to exist, then for its guest agent. Both loops stop if sour exits.
+vm=
+while [ -z "$vm" ] && kill -0 "$pid" 2>/dev/null; do
+  sleep 2
+  vm=$(tart list --source local --quiet | grep "^sour-run-$pid-")
+done
+until tart exec "$vm" true 2>/dev/null; do
+  kill -0 "$pid" 2>/dev/null || break
+  sleep 2
+done
+sleep 10   # let the login session settle
+echo "$vm"
+```
+
+If `sour` exited, the reason is in `sour.err`. If each command you issue starts a new shell, save
+`$pid` and `$vm` and set them again in later commands.
+
+### Run commands in the VM
+
+`tart exec` does not start a shell, so wrap commands in one to get the proxy variables:
+
+```sh
+tart exec "$vm" zsh -c 'curl -sS https://github.com'
+tart exec -i "$vm" zsh -s < script.sh                      # run a script from the host
+tart exec -i "$vm" zsh -c 'cat > /tmp/in.txt' < in.txt     # copy a file in
+tart exec "$vm" cat /tmp/out.txt > out.txt                 # copy a file out
+```
+
+The user is `admin`, and `sudo -n` works without a password. No host directory is shared with the
+VM. A request to a destination that is not in the policy gets status 403; for HTTPS, `curl` reports
+`CONNECT tunnel failed, response 403`.
+
+### Stop the VM
+
+```sh
+tart exec "$vm" sudo -n /sbin/shutdown -h now
+wait "$pid"   # 0: the VM shut down cleanly
+```
+
+The shutdown command itself may report `Transport became inactive` as the guest goes away. Judge by
+`sour`'s exit status, not that command's.
+
+`kill -TERM "$pid"` also cleans up, but `sour` exits 1. Wait for it to finish. **Never use
+`kill -9`**: it leaves the VM behind.
+
+## Afterwards
+
+`sour.err` ends with `sour: log kept at <path>`: see `sour info logs`.
+
+To change the policy, stop the run, edit the file and start again. The new VM starts fresh, so copy
+out anything you need first.
+
+## Problems
+
+- `prerequisite checks failed`: run `sour doctor`.
+- `the VM failed: ...`: `tart`'s last message. Apple allows two running macOS VMs per Mac.
+- `left over from an earlier run`: add `--remove-leftovers`, which only removes VMs whose run is gone.
+- With `--keep-vm`, delete the VM yourself with `tart delete <vm>`. Do not start it with a plain
+  `tart run`, which gives it unrestricted network access.
+- `the proxy stopped` or `the network failed`: the VM was stopped. See `mitmdump.log` in the run folder.

@@ -4,12 +4,13 @@ use clap::{Parser, Subcommand};
 
 use crate::cli::doctor::{self, DoctorArgs};
 use crate::cli::image::{self, ImageArgs};
+use crate::cli::info::{self, InfoArgs};
 use crate::cli::policy::{self, PolicyArgs};
 use crate::cli::run::{self, RunArgs};
 
 #[derive(Parser)]
 #[command(name = "sour", version, about)]
-struct Cli {
+pub(crate) struct Cli {
     #[command(subcommand)]
     command: Command,
 }
@@ -24,6 +25,9 @@ enum Command {
     Image(ImageArgs),
     /// Work with network policy files.
     Policy(PolicyArgs),
+    /// Print documentation for agents: how to set up and use sour.
+    #[command(visible_alias = "instructions")]
+    Info(InfoArgs),
 }
 
 /// Parses command-line arguments and runs the requested command.
@@ -37,6 +41,7 @@ fn route(cli: Cli) -> ExitCode {
         Command::Doctor(args) => doctor::run(args),
         Command::Image(args) => image::run(args),
         Command::Policy(args) => policy::run(args),
+        Command::Info(args) => info::run(args),
     }
 }
 
@@ -58,6 +63,9 @@ mod tests {
             &["sour", "doctor"],
             &["sour", "image", "build"],
             &["sour", "policy", "check", "policy.toml"],
+            &["sour", "info"],
+            &["sour", "info", "run"],
+            &["sour", "instructions"],
         ] {
             assert!(Cli::try_parse_from(args).is_ok(), "{args:?} should parse");
         }

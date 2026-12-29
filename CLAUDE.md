@@ -15,6 +15,9 @@ The tool only runs on macOS, but the crate must still compile and pass its unit 
 
 Errors are plain types implementing `std::error::Error`; there is no error-handling crate. `main` prints a one-line `sour: ...` message on stderr and exits 1. Argument errors exit 2 through clap.
 
+`sour info` pages (`src/feature/info/*.md`) are how agents learn to use the tool. When flags, the policy
+format, log events or deny reasons change, update the matching page as well as `README.md` and `docs/`.
+
 ## After Each Change
 Run the following commands after every code change and fix any issues before considering the change complete:
 

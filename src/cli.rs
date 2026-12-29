@@ -3,6 +3,7 @@
 
 pub mod doctor;
 pub mod image;
+pub mod info;
 pub mod policy;
 pub mod router;
 pub mod run;

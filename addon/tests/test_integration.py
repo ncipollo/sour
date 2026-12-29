@@ -117,13 +117,19 @@ def start_proxy(tmp_path, upstream_cert, trusted=True, inject=()):
         inject=[("127.0.0.1", header) for header, _ in inject],
     )
     trust = ["--set", f"ssl_verify_upstream_trusted_ca={cert}"] if trusted else []
+    values = [value for _, value in inject]
+    yield from run_proxy(tmp_path, policy, trust, (plain, secure, hidden), values)
+
+
+def run_proxy(tmp_path, policy, trust, upstream, values=()):
+    """A running proxy in front of the given servers."""
     output = tmp_path / "mitmdump.log"
     with output.open("wb") as captured:
         process = subprocess.Popen(
             mitmdump_command(tmp_path, policy, trust),
             stdin=subprocess.PIPE, stdout=captured, stderr=subprocess.STDOUT,
         )
-    process.stdin.write(json.dumps([value for _, value in inject]).encode())
+    process.stdin.write(json.dumps(list(values)).encode())
     process.stdin.close()
     log = tmp_path / "log.jsonl"
     deadline = time.monotonic() + 30
@@ -134,7 +140,7 @@ def start_proxy(tmp_path, upstream_cert, trusted=True, inject=()):
     class Proxy:
         port = read_log(log)[0]["port"]
         ca = tmp_path / "conf" / "mitmproxy-ca-cert.pem"
-        servers = plain, secure, hidden
+        servers = upstream
 
         def curl(self, url, *args, trust_proxy=True):
             command = ["curl", "-sS", "--max-time", "20", "--noproxy", "",
@@ -149,6 +155,23 @@ def start_proxy(tmp_path, upstream_cert, trusted=True, inject=()):
     yield Proxy()
     process.terminate()
     process.wait(10)
+
+
+def test_path_rules_apply_to_http_and_https(tmp_path, upstream_cert):
+    cert, key = upstream_cert
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    plain, secure = Server(), Server(context)
+    policy = compiled(
+        ("ip", "127.0.0.1", [plain.port, secure.port], None, ["/v1/*"]),
+    )
+    trust = ["--set", f"ssl_verify_upstream_trusted_ca={cert}"]
+    for proxy in run_proxy(tmp_path, policy, trust, (plain, secure)):
+        for url in (f"http://127.0.0.1:{plain.port}", f"https://127.0.0.1:{secure.port}"):
+            assert proxy.curl(f"{url}/v1/a").stdout.startswith("hello")
+            for path in ("/v2", "/v1/../v2", "/v1/%2e%2e/v2", "/v1/a%2fb"):
+                assert "403 " in proxy.curl(url + path, "--path-as-is").stdout, path
+        assert plain.requests == secure.requests == ["/v1/a"]
 
 
 def test_allowed_http_and_https_succeed(proxy):

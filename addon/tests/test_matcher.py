@@ -16,7 +16,7 @@ def test_fixtures_are_found():
 def test_shared_vectors(name):
     policy = Policy((FIXTURES / f"{name}.compiled.json").read_bytes())
     for vector in json.loads((FIXTURES / f"{name}.vectors.json").read_text()):
-        allowed = policy.match(vector["host"], vector["port"], vector.get("method")) is not None
+        allowed = policy.match(vector["host"], vector["port"], vector.get("method"), vector.get("path")) is not None
         assert allowed == vector["allowed"], vector
 
 
@@ -70,13 +70,18 @@ def test_a_denied_address_is_refused_even_though_it_is_public(address):
         compiled(("ip", "a.com", [443])),
         compiled(("exact", "a.com", [])),
         compiled(("exact", "a.com", [0])),
-        b'{"version": 1, "allow": [{"match": "exact", "host": "a.com", "ports": null, "methods": null}], "deny": [], "inject": []}',
+        b'{"version": 1, "allow": [{"match": "exact", "host": "a.com", "ports": null, "methods": null, "paths": null}], "deny": [], "inject": []}',
         compiled(deny=[("exact", "a.com", [])]),
         compiled(deny=[("any", "a.com", None)]),
         compiled(("exact", "a.com", [443], [])),
         compiled(("exact", "a.com", [443], ["get"])),
         compiled(("exact", "a.com", [443], ["CONNECT"])),
         compiled(("exact", "a.com", [443], "GET")),
+        compiled(("exact", "a.com", [443], None, [])),
+        compiled(("exact", "a.com", [443], None, ["a"])),
+        compiled(("exact", "a.com", [443], None, ["/a/.."])),
+        compiled(("exact", "a.com", [443], None, ["/a*"])),
+        compiled(("exact", "a.com", [443], None, "/a")),
     ],
 )
 def test_invalid_policies_are_rejected(document):

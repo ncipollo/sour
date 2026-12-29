@@ -12,6 +12,7 @@ mod load;
 mod matcher;
 mod method;
 mod model;
+mod path;
 mod target;
 mod template;
 mod token;

@@ -10,6 +10,8 @@ pub enum RuleError {
     InvalidPort { host: String, port: i64 },
     NoMethods(String),
     InvalidMethod(String),
+    NoPaths(String),
+    InvalidPath(String),
 }
 
 impl fmt::Display for RuleError {
@@ -28,6 +30,11 @@ impl fmt::Display for RuleError {
             }
             Self::NoMethods(host) => write!(f, "host {host:?} has an empty `methods` list"),
             Self::InvalidMethod(method) => write!(f, "invalid method {method:?}"),
+            Self::NoPaths(host) => write!(f, "host {host:?} has an empty `paths` list"),
+            Self::InvalidPath(path) => write!(
+                f,
+                "invalid path {path:?}; use a plain path such as `/a/b`, or a prefix such as `/a/*`"
+            ),
         }
     }
 }

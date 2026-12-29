@@ -46,6 +46,8 @@ policy host that matched. Bodies, headers and query strings are not logged.
 | `denied by policy` | A `[[deny]]` rule covers it. Adding an `[[allow]]` rule will not help; ask the user. |
 | `resolves to a denied address` | A listed name leads to an address a `[[deny]]` rule covers. |
 | `method not in policy` | The host is allowed, but not this method. Ask the user before adding it to `methods`. |
+| `path not in policy` | The host is allowed, but not this path. Ask the user before adding it to `paths`. |
+| `ambiguous path` | A host with path rules was sent a path such as `/a/../b` or `%2F`. Send a plain path. |
 | `connection not in policy` | The same: an outbound connection to an unlisted destination. |
 | `resolves to a non-public address` | A listed name leads to a private address. List that address too, if intended. |
 | `CONNECT inside a tunnel` | Not supported: nested proxying. |

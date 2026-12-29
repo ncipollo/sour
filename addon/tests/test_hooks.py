@@ -157,6 +157,28 @@ def test_a_method_that_only_uppercases_to_a_listed_one_is_denied(addon):
     assert run(addon.requestheaders, flow).response.status_code == 403
 
 
+@pytest.mark.parametrize(
+    ("path", "reason"),
+    [
+        ("/admin", "denied by policy"),
+        ("/%41dmin?x=1", "denied by policy"),
+        ("/v1/%2e%2e/admin", "ambiguous path"),
+        ("/other", "path not in policy"),
+    ],
+)
+def test_paths_are_checked_as_sent(addon, path, reason):
+    addon.policy = Policy(
+        compiled(
+            ("ip", "203.0.113.7", [80], None, ["/v1/*", "/admin"]),
+            deny=[("ip", "203.0.113.7", None, None, ["/admin"])],
+        )
+    )
+    flow = request_to("203.0.113.7")
+    flow.request.data.path = path.encode()
+    assert run(addon.requestheaders, flow).response.status_code == 403
+    assert events(addon)[-1]["reason"] == reason
+
+
 def test_outbound_connections_outside_the_policy_are_refused(addon):
     flow = tflow.tflow()
     data = type("Data", (), {"server": flow.server_conn})()

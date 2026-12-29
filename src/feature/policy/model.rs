@@ -29,6 +29,8 @@ pub struct Rule {
     pub ports: Vec<i64>,
     /// All methods when omitted.
     pub methods: Option<Vec<String>>,
+    /// All paths when omitted.
+    pub paths: Option<Vec<String>>,
 }
 
 /// One `[[deny]]` entry. It beats every `[[allow]]` entry.
@@ -40,6 +42,8 @@ pub struct DenyRule {
     pub ports: Option<Vec<i64>>,
     /// All methods when omitted.
     pub methods: Option<Vec<String>>,
+    /// All paths when omitted.
+    pub paths: Option<Vec<String>>,
 }
 
 /// One `[[inject]]` entry: a header the proxy adds to requests for a host.

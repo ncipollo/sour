@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "allow": [
+    { "match": "exact", "host": "api.example.com", "ports": [443], "methods": null, "paths": ["/health", "/v1/*"] },
+    { "match": "exact", "host": "files.example.com", "ports": [443], "methods": null, "paths": null },
+    { "match": "exact", "host": "plain.example.com", "ports": [443], "methods": null, "paths": null }
+  ],
+  "deny": [
+    { "match": "exact", "host": "files.example.com", "ports": null, "methods": null, "paths": ["/Admin", "/private/*"] },
+    { "match": "exact", "host": "files.example.com", "ports": null, "methods": ["DELETE"], "paths": ["/keep/*"] }
+  ],
+  "inject": []
+}

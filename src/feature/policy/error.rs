@@ -5,7 +5,7 @@ mod rule;
 use std::error::Error;
 use std::fmt;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub use env::EnvError;
 pub use inject::InjectError;
@@ -14,11 +14,24 @@ pub use rule::RuleError;
 /// Why a policy file or a destination could not be used.
 #[derive(Debug)]
 pub enum PolicyError {
-    Read { path: PathBuf, source: io::Error },
-    Syntax { line: usize, message: String },
+    Read {
+        path: PathBuf,
+        source: io::Error,
+    },
+    Syntax {
+        line: usize,
+        message: String,
+    },
     MissingVersion,
     UnsupportedVersion(String),
     InvalidTarget(String),
+    NestedInclude,
+    UnresolvedInclude,
+    /// An error in one file of a split policy.
+    InFile {
+        path: PathBuf,
+        source: Box<PolicyError>,
+    },
     Rule(RuleError),
     Inject(InjectError),
     Env(EnvError),
@@ -37,9 +50,21 @@ impl fmt::Display for PolicyError {
             Self::InvalidTarget(target) => {
                 write!(f, "invalid destination {target:?}; use host or host:port")
             }
+            Self::NestedInclude => write!(f, "an included policy cannot include others"),
+            Self::UnresolvedInclude => write!(f, "the included policy files were not loaded"),
+            Self::InFile { path, source } => write!(f, "in policy file {path:?}: {source}"),
             Self::Rule(error) => error.fmt(f),
             Self::Inject(error) => error.fmt(f),
             Self::Env(error) => error.fmt(f),
+        }
+    }
+}
+
+impl PolicyError {
+    pub(super) fn in_file(path: &Path, source: Self) -> Self {
+        Self::InFile {
+            path: path.to_owned(),
+            source: Box::new(source),
         }
     }
 }
@@ -66,6 +91,7 @@ impl Error for PolicyError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Read { source, .. } => Some(source),
+            Self::InFile { source, .. } => Some(source),
             _ => None,
         }
     }

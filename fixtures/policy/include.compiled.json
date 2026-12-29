@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "allow": [
+    { "match": "exact", "host": "example.com", "ports": [443], "methods": null, "paths": null },
+    { "match": "subdomain", "host": "github.com", "ports": [443], "methods": ["GET"], "paths": null },
+    { "match": "exact", "host": "api.github.com", "ports": [443], "methods": null, "paths": null }
+  ],
+  "deny": [
+    { "match": "exact", "host": "gist.github.com", "ports": null, "methods": null, "paths": null }
+  ],
+  "inject": [{ "host": "api.github.com", "header": "Authorization" }]
+}

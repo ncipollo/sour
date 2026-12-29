@@ -1,0 +1,7 @@
+[
+  { "host": "example.com", "port": 443, "allowed": true },
+  { "host": "api.github.com", "port": 443, "allowed": true },
+  { "host": "gist.github.com", "port": 443, "allowed": false },
+  { "host": "www.github.com", "port": 443, "allowed": true },
+  { "host": "other.com", "port": 443, "allowed": false }
+]

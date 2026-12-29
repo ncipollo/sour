@@ -4,7 +4,7 @@ Anything running in the VM can read a key stored there. Instead, the proxy on th
 requests, so the VM never holds it.
 
 **`cmd:` runs on the host**, with the user's permissions, when a run starts. Treat a policy with
-`cmd:` like a shell script: read one you did not write before running it.
+`cmd:` like a shell script: read one you did not write, and every file it includes, before running it.
 
 ```toml
 version = 1

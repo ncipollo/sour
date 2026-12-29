@@ -35,20 +35,27 @@ pub(super) fn compile_injections(
 ) -> Result<Vec<CompiledInjection>, PolicyError> {
     let mut compiled: Vec<CompiledInjection> = Vec::with_capacity(rules.len());
     for rule in rules {
-        let next = compile_injection(rule, allow)?;
+        let next = compile_injection(rule, allow).map_err(|error| locate(rule, error))?;
         let duplicate = compiled
             .iter()
             .any(|seen| seen.host == next.host && seen.header.eq_ignore_ascii_case(&next.header));
         if duplicate {
-            return Err(InjectError::Duplicate {
+            let error = InjectError::Duplicate {
                 host: next.host,
                 header: next.header,
-            }
-            .into());
+            };
+            return Err(locate(rule, error.into()));
         }
         compiled.push(next);
     }
     Ok(compiled)
+}
+
+fn locate(rule: &Injection, error: PolicyError) -> PolicyError {
+    match &rule.file {
+        Some(file) => PolicyError::in_file(file, error),
+        None => error,
+    }
 }
 
 fn compile_injection(

@@ -7,6 +7,7 @@ mod compile;
 mod env;
 mod error;
 mod host;
+mod include;
 mod inject;
 mod load;
 mod matcher;

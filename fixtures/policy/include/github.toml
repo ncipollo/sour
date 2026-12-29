@@ -1,0 +1,16 @@
+version = 1
+
+[[allow]]
+host = "*.github.com"
+methods = ["GET"]
+
+[[allow]]
+host = "api.github.com"
+
+[[inject]]
+host = "api.github.com"
+header = "Authorization"
+value = "Bearer ${{env:GITHUB_TOKEN}}"
+
+[env]
+GITHUB_TOKEN = "placeholder"

@@ -1,12 +1,21 @@
 use std::fs;
 use std::path::Path;
 
+use crate::feature::policy::include::merge;
 use crate::feature::policy::{Policy, PolicyError, VERSION};
 
-/// Reads and parses a policy file. Hosts and ports are validated by [`compile`].
+/// Reads a policy file and the files it includes. Hosts and ports are validated by [`compile`].
 ///
 /// [`compile`]: crate::feature::policy::compile
 pub fn load(path: &Path) -> Result<Policy, PolicyError> {
+    let policy = read(path)?;
+    if policy.include.is_empty() {
+        return Ok(policy);
+    }
+    merge(policy, path)
+}
+
+pub(super) fn read(path: &Path) -> Result<Policy, PolicyError> {
     let text = fs::read_to_string(path).map_err(|source| PolicyError::Read {
         path: path.to_owned(),
         source,

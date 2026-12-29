@@ -32,6 +32,7 @@ or `--path`, the answer is whether any method or path could be allowed.
 | Key | Required | Meaning |
 |---|---|---|
 | `version` | yes | Must be `1`. |
+| `include` | no | [Other policy files](#splitting-a-policy) to merge into this one. |
 | `allow` | no | A list of rules. With none, everything is denied. |
 | `allow.host` | yes | A hostname, `*.` followed by a hostname, or an IP address. |
 | `allow.ports` | no | Ports from 1 to 65535. Defaults to `[443]`. |
@@ -49,6 +50,29 @@ or `--path`, the answer is whether any method or path could be allowed.
 | `env` | no | A table of [environment variables](#environment-variables) to set in the VM. |
 
 Unknown keys are errors. Plain HTTP on port 80 has to be listed explicitly.
+
+## Splitting a policy
+
+A top-level `include` merges other files into the policy:
+
+```toml
+version = 1
+include = ["github.toml", "shared/registries.toml"]
+
+[[allow]]
+host = "example.com"
+```
+
+- Paths are relative to the folder of the file given to `sour`.
+- `include` must come before the first table, as TOML requires of top-level keys.
+- Each included file needs `version = 1` and cannot include others.
+- Their `allow`, `deny` and `inject` rules and `env` variables are added to the top
+  file's. A `deny` in any file beats an `allow` in any other.
+- The same `env` name in two files, or the same inject host and header, is an error.
+- Errors name the file they are in.
+
+**Review included files as carefully as the top one.** A `cmd:` reference in any of
+them runs on your Mac.
 
 ## Matching rules
 

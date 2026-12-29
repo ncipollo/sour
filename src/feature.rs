@@ -6,6 +6,7 @@ pub mod doctor;
 pub mod image;
 pub mod info;
 pub mod interrupt;
+pub(crate) mod machine;
 pub mod network;
 pub mod policy;
 pub mod prompt;

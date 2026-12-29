@@ -17,6 +17,7 @@ SOUR=${SOUR_BIN:-sour}
 flavor=base
 os=$DEFAULT_OS
 name=
+definition=
 assume_yes=0
 building=
 boot_pid=
@@ -24,12 +25,15 @@ boot_pid=
 usage() {
     cat <<USAGE
 Usage: build-image.sh [--flavor base|xcode] [--os VERSION] [--name NAME] [--yes]
+                      [--definition FILE]
 
   --flavor  Upstream image to start from (default: base)
   --os      macOS version: sonoma, sequoia, tahoe or golden-gate (default: golden-gate)
   --name    Name of the local image (default: sour-golden-<flavor>, or
             sour-golden-<os>-<flavor> for a version other than golden-gate)
   --yes     Replace an existing image without asking
+  --definition
+            Image definition whose packages and scripts to install
 USAGE
 }
 
@@ -60,6 +64,11 @@ parse_arguments() {
         --name)
             [ $# -ge 2 ] || usage_error "--name needs a value"
             name=$2
+            shift 2
+            ;;
+        --definition)
+            [ $# -ge 2 ] || usage_error "--definition needs a value"
+            definition=$2
             shift 2
             ;;
         --yes)
@@ -238,6 +247,13 @@ provision() {
         die "provisioning failed"
 }
 
+# Boots the VM a second time, behind the proxy, for what the definition installs.
+apply_definition() {
+    [ -n "$definition" ] || return 0
+    "$SOUR" image install "$building" --file "$definition" ||
+        die "the image definition could not be applied"
+}
+
 install_image() {
     local passwords="$HOME/Library/Application Support/sour/images"
     if vm_exists "$name"; then
@@ -267,6 +283,7 @@ main() {
     boot
     provision "$ca"
     shut_down
+    apply_definition
     install_image
 }
 

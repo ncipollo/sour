@@ -1,4 +1,5 @@
-//! The virtual network and `tart run`, behind traits so the run flow can be tested without a VM.
+//! The virtual network, `tart run` and `tart exec`, behind traits so that the flows using them can
+//! be tested without a VM.
 
 use std::future::Future;
 use std::io;
@@ -23,19 +24,33 @@ const READY_INTERVAL: Duration = Duration::from_secs(2);
 const READY_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
 const APPLY_TIMEOUT: Duration = Duration::from_secs(30);
 const SHUTDOWN_SCRIPT: &str = "sudo -n /sbin/shutdown -h now\n";
+/// Reads a script from its standard input.
+const SHELL: [&str; 2] = ["bash", "-s"];
+/// Saves its standard input to a file and runs that, so that a command in the script which reads
+/// standard input cannot consume the rest of it, and a `#!` line is honored.
+const PROGRAM_RUNNER: &str = r#"set -e
+program=$(mktemp /tmp/sour-step.XXXXXX)
+trap 'rm -f "$program"' EXIT
+cat >"$program"
+chmod 700 "$program"
+[ ! -f /etc/sour/env.sh ] || . /etc/sour/env.sh
+export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:$PATH"
+cd "$HOME"
+"$program" </dev/null
+"#;
 
-pub(super) trait Network {
+pub(crate) trait Network {
     /// Resolves if the network fails.
     fn wait_failure(&mut self) -> impl Future<Output = String>;
 }
 
-pub(super) trait Vm {
+pub(crate) trait Vm {
     /// Resolves when the VM has ended: `Ok` for a clean shutdown. Safe to cancel and call again.
     fn wait(&mut self) -> impl Future<Output = Result<(), String>>;
     fn kill(&mut self);
 }
 
-pub(super) trait Machine {
+pub(crate) trait Machine {
     type Network: Network;
     type Vm: Vm;
 
@@ -50,11 +65,15 @@ pub(super) trait Machine {
     /// Runs `script` in a guest that is ready. Safe to cancel.
     fn apply(&self, name: &VmName, script: &str) -> impl Future<Output = Result<(), String>>;
 
+    /// Runs `script` as a program in a guest that is ready, behind the guest's proxy settings and
+    /// with its output shown. It may take any amount of time. Safe to cancel.
+    fn execute(&self, name: &VmName, script: &str) -> impl Future<Output = Result<(), String>>;
+
     /// Asks a guest that is ready to shut down. Safe to cancel.
     fn shut_down(&self, name: &VmName) -> impl Future<Output = Result<(), String>>;
 }
 
-pub(super) struct SystemMachine;
+pub(crate) struct SystemMachine;
 
 impl Machine for SystemMachine {
     type Network = VirtualNetwork;
@@ -91,26 +110,48 @@ impl Machine for SystemMachine {
     }
 
     async fn apply(&self, name: &VmName, script: &str) -> Result<(), String> {
-        time::timeout(APPLY_TIMEOUT, pipe_to_guest(name, script))
-            .await
-            .unwrap_or_else(|_| Err("`tart exec` did not finish".to_owned()))
+        time::timeout(
+            APPLY_TIMEOUT,
+            pipe_to_guest(name, &SHELL, script, Output::Hidden),
+        )
+        .await
+        .unwrap_or_else(|_| Err("`tart exec` did not finish".to_owned()))
+    }
+
+    async fn execute(&self, name: &VmName, script: &str) -> Result<(), String> {
+        pipe_to_guest(name, &["bash", "-c", PROGRAM_RUNNER], script, Output::Shown).await
     }
 
     async fn shut_down(&self, name: &VmName) -> Result<(), String> {
-        pipe_to_guest(name, SHUTDOWN_SCRIPT).await
+        pipe_to_guest(name, &SHELL, SHUTDOWN_SCRIPT, Output::Hidden).await
     }
 }
 
+/// Where what a guest command prints on standard output goes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Output {
+    Hidden,
+    /// Along with its standard error, to `sour`'s own.
+    Shown,
+}
+
 /// The script goes on standard input, so that it is not in the arguments of a host process.
-async fn pipe_to_guest(name: &VmName, script: &str) -> Result<(), String> {
+async fn pipe_to_guest(
+    name: &VmName,
+    program: &[&str],
+    script: &str,
+    output: Output,
+) -> Result<(), String> {
     let describe = |error: io::Error| format!("cannot run `tart exec`: {error}");
     let mut command = Command::new(TART);
     command
-        .args(["exec", "-i", name.as_str(), "bash", "-s"])
+        .args(["exec", "-i", name.as_str()])
+        .args(program)
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
         .kill_on_drop(true);
+    if output == Output::Hidden {
+        command.stdout(Stdio::null()).stderr(Stdio::piped());
+    }
     let watch = watchdog::watch(command.as_std_mut(), Scope::Group).map_err(describe)?;
     let mut child = command.spawn().map_err(describe)?;
     let guard = child.id().map(|id| watch.guard(id));
@@ -160,7 +201,7 @@ impl Network for VirtualNetwork {
 }
 
 /// A running `tart run`.
-pub(super) struct TartProcess {
+pub(crate) struct TartProcess {
     /// Taken once the process has been reaped.
     exit: Option<JoinHandle<Result<(), String>>>,
     result: Result<(), String>,

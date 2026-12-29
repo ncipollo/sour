@@ -7,7 +7,6 @@
 mod error;
 mod guest_env;
 mod guest_volumes;
-mod machine;
 mod plan;
 mod save;
 mod session;
@@ -24,13 +23,13 @@ use tokio::runtime::Runtime;
 use crate::feature::command::{CommandRunner, DetachedRunner};
 use crate::feature::data_dir::data_dir;
 use crate::feature::doctor::Platform;
+use crate::feature::machine::{Machine, SystemMachine};
 use crate::feature::proxy::Proxy;
 use crate::feature::proxy::mitmdump::Mitmdump;
 use crate::feature::secrets::Variables;
 use crate::feature::volume::VolumeMount;
 
 pub use error::RunError;
-use machine::{Machine, SystemMachine};
 use plan::Plan;
 use session::Session;
 use signals::Signals;

@@ -1,10 +1,12 @@
 use std::error::Error;
 use std::fmt;
 use std::io;
+use std::path::PathBuf;
 use std::process::ExitStatus;
 
 use crate::feature::doctor::PreflightError;
 use crate::feature::network::NetworkError;
+use crate::feature::policy::PolicyError;
 use crate::feature::proxy::ProxyError;
 use crate::feature::vm::InvalidVmName;
 
@@ -21,6 +23,20 @@ pub enum ImageError {
     Name(InvalidVmName),
     /// The VM being provisioned stopped with an error.
     Vm(String),
+    /// The image definition, or a script it names, cannot be read.
+    Read {
+        path: PathBuf,
+        source: io::Error,
+    },
+    /// The image definition is wrong.
+    Definition(String),
+    /// Its rules are.
+    Rules(PolicyError),
+    /// Something it installs failed.
+    Step {
+        label: String,
+        reason: String,
+    },
 }
 
 impl fmt::Display for ImageError {
@@ -34,6 +50,10 @@ impl fmt::Display for ImageError {
             Self::Network(error) => error.fmt(f),
             Self::Name(error) => error.fmt(f),
             Self::Vm(reason) => write!(f, "the VM failed: {reason}"),
+            Self::Read { path, source } => write!(f, "cannot read {path:?}: {source}"),
+            Self::Definition(reason) => write!(f, "invalid image definition: {reason}"),
+            Self::Rules(error) => write!(f, "invalid image definition: {error}"),
+            Self::Step { label, reason } => write!(f, "{label} failed: {reason}"),
         }
     }
 }
@@ -61,5 +81,11 @@ impl From<NetworkError> for ImageError {
 impl From<InvalidVmName> for ImageError {
     fn from(error: InvalidVmName) -> Self {
         Self::Name(error)
+    }
+}
+
+impl From<PolicyError> for ImageError {
+    fn from(error: PolicyError) -> Self {
+        Self::Rules(error)
     }
 }

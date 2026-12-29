@@ -1,11 +1,9 @@
 //! Everything settled before anything is created: checks, leftovers, policy and names.
 
 use std::collections::BTreeMap;
-use std::fs::DirBuilder;
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::feature::data_dir;
 use crate::feature::doctor::{self, Context};
 use crate::feature::policy::{self, CompiledPolicy};
 use crate::feature::run::save::Save;
@@ -86,6 +84,12 @@ impl Plan {
     }
 }
 
+/// The run's folder is named for its VM.
+fn create_run_dir(data_dir: &Path, vm: &ThrowawayName) -> Result<PathBuf, RunError> {
+    let id = vm.name().as_str().trim_start_matches(THROWAWAY_PREFIX);
+    data_dir::new_log_dir(data_dir, id).map_err(RunError::Start)
+}
+
 fn handle_leftovers(vms: &Vms, remove: bool) -> Result<(), RunError> {
     for leftover in vms.leftovers()? {
         let name = leftover.name().as_str();
@@ -100,50 +104,4 @@ fn handle_leftovers(vms: &Vms, remove: bool) -> Result<(), RunError> {
         }
     }
     Ok(())
-}
-
-/// `runs/<UTC time>-<run id>`, readable only by the user.
-fn create_run_dir(data_dir: &Path, vm: &ThrowawayName) -> Result<PathBuf, RunError> {
-    let id = vm.name().as_str().trim_start_matches(THROWAWAY_PREFIX);
-    let seconds = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs());
-    let run_dir = data_dir
-        .join("runs")
-        .join(format!("{}-{id}", timestamp(seconds)));
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&run_dir)
-        .map_err(RunError::Start)?;
-    Ok(run_dir)
-}
-
-/// `YYYYMMDD-HHMMSS` in UTC.
-fn timestamp(seconds: u64) -> String {
-    let time = libc::time_t::try_from(seconds).unwrap_or_default();
-    // SAFETY: `tm` is plain data, for which all zeroes is a valid value.
-    let mut parts: libc::tm = unsafe { std::mem::zeroed() };
-    // SAFETY: both pointers are valid for the duration of the call.
-    unsafe { libc::gmtime_r(&time, &mut parts) };
-    format!(
-        "{:04}{:02}{:02}-{:02}{:02}{:02}",
-        parts.tm_year + 1900,
-        parts.tm_mon + 1,
-        parts.tm_mday,
-        parts.tm_hour,
-        parts.tm_min,
-        parts.tm_sec
-    )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn timestamps_are_utc_and_sortable() {
-        assert_eq!(timestamp(0), "19700101-000000");
-        assert_eq!(timestamp(1_700_000_000), "20231114-221320");
-    }
 }

@@ -10,6 +10,7 @@ use tokio::{task, time};
 
 use super::*;
 use crate::feature::secrets::Secret;
+use crate::feature::volume::VolumeMount;
 use fakes::{Fail, Journal, TestMachine, TestProxy, TestRunner};
 
 struct Fixture {
@@ -36,6 +37,7 @@ impl Fixture {
             request: RunRequest {
                 policy,
                 image: "gold".to_owned(),
+                volumes: Vec::new(),
                 headless: true,
                 keep_vm: false,
                 remove_leftovers: false,
@@ -395,5 +397,129 @@ async fn leftovers_are_removed_only_when_asked() {
             .unwrap();
         let deletes = fixture.journal.count("tart delete");
         assert_eq!(deletes, if remove { 2 } else { 1 });
+    }
+}
+
+/// Puts images where a run looks for them, and asks for them.
+fn with_volumes(fixture: &mut Fixture, volumes: &[&str]) {
+    let dir = fixture.dir.path().join("data/volumes");
+    fs::create_dir_all(&dir).unwrap();
+    for value in volumes {
+        let mount: VolumeMount = value.parse().unwrap();
+        fs::write(dir.join(format!("{}.asif", mount.name)), "").unwrap();
+        fixture.request.volumes.push(mount);
+    }
+}
+
+#[tokio::test]
+async fn volumes_that_cannot_be_used_create_nothing() {
+    let mut missing = Fixture::new(Fail::Nothing);
+    missing.request.volumes = vec!["cache".parse().unwrap()];
+    let mut repeated = Fixture::new(Fail::Nothing);
+    with_volumes(&mut repeated, &["cache", "cache:ro"]);
+    let mut busy = Fixture::new(Fail::Nothing);
+    with_volumes(&mut busy, &["cache"]);
+    let lock = fs::File::create(busy.dir.path().join("data/volumes/cache.lock")).unwrap();
+    lock.lock().unwrap();
+
+    for fixture in [missing, repeated, busy] {
+        let error = fixture.run().await.unwrap_err();
+        assert!(matches!(error, RunError::Volume(_)), "{error}");
+        assert!(!fixture.journal.contains("proxy ready"));
+        assert!(!fixture.journal.contains("tart clone"));
+    }
+}
+
+#[tokio::test]
+async fn volumes_are_mounted_before_the_variables_are_set() {
+    let mut fixture = Fixture::new(Fail::Nothing);
+    env_policy(&fixture);
+    with_volumes(&mut fixture, &["cache", "repos:ro"]);
+    fixture.machine.answer();
+    fixture
+        .run_until("said VM ready", || fixture.machine.shut_down())
+        .await
+        .unwrap();
+    assert_order(
+        &fixture.journal,
+        &["check volumes", "apply env", "said VM ready"],
+    );
+    assert!(fixture.machine.scripts()[0].starts_with("for name in cache repos; do"));
+    // It shut down by itself, so it is not asked to.
+    assert!(!fixture.journal.contains("shut down guest"));
+}
+
+#[tokio::test]
+async fn a_volume_that_does_not_mount_ends_the_run() {
+    let mut fixture = Fixture::new(Fail::Mount);
+    with_volumes(&mut fixture, &["cache"]);
+    fixture.machine.answer();
+    let error = fixture.run().await.unwrap_err();
+    assert!(matches!(error, RunError::VolumeMount(_)), "{error}");
+    assert!(!fixture.journal.contains("said VM ready"));
+    assert_order(&fixture.journal, &["shut down guest", "tart stop"]);
+}
+
+#[tokio::test]
+async fn a_writable_volume_shuts_the_guest_down_first() {
+    let events: [Event; 3] = [
+        |f| f.proxy.crash(),
+        |f| f.machine.break_network(),
+        |f| {
+            f.signal.send_replace(true);
+        },
+    ];
+    for event in events {
+        let mut fixture = Fixture::new(Fail::Nothing);
+        with_volumes(&mut fixture, &["cache"]);
+        fixture.machine.answer();
+        let result = fixture.run_until("said VM ready", || event(&fixture)).await;
+        assert!(result.is_err());
+        assert_order(&fixture.journal, &["shut down guest", "tart stop"]);
+        assert_order(&fixture.journal, &FULL_TEARDOWN);
+    }
+}
+
+#[tokio::test]
+async fn a_guest_that_does_not_shut_down_is_stopped() {
+    let mut fixture = Fixture::new(Fail::ShutdownHangs);
+    with_volumes(&mut fixture, &["cache"]);
+    fixture.machine.answer();
+    let result = fixture
+        .run_until("said VM ready", || {
+            fixture.signal.send_replace(true);
+        })
+        .await;
+    assert!(matches!(result, Err(RunError::Interrupted)));
+    assert!(
+        said(&fixture.journal)
+            .iter()
+            .any(|s| s.contains("may be lost"))
+    );
+    assert_order(&fixture.journal, &FULL_TEARDOWN);
+}
+
+#[tokio::test]
+async fn the_guest_is_not_asked_to_shut_down_without_need() {
+    // No volume, a read-only one, and a guest that never answered.
+    let cases: [(&[&str], bool); 3] = [(&[], true), (&["cache:ro"], true), (&["cache"], false)];
+    for (volumes, answers) in cases {
+        let mut fixture = Fixture::new(Fail::Nothing);
+        with_volumes(&mut fixture, volumes);
+        if answers {
+            fixture.machine.answer();
+        }
+        let entry = if answers {
+            "said VM ready"
+        } else {
+            "waiting for the guest"
+        };
+        let result = fixture
+            .run_until(entry, || {
+                fixture.signal.send_replace(true);
+            })
+            .await;
+        assert!(result.is_err());
+        assert!(!fixture.journal.contains("shut down guest"), "{volumes:?}");
     }
 }

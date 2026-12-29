@@ -8,6 +8,7 @@ not created until the proxy has loaded the policy.
 |---|---|---|
 | `--policy <file>` | required | The network policy (`sour info policy`). |
 | `--image <name>` | `sour-golden-base` | The golden image to clone. |
+| `--volume <name[:ro]>` | none | Attach a volume at `/Volumes/<name>`; repeat for more (`sour info volume`). |
 | `--headless` | off | Run without a window. |
 | `--keep-vm` | off | Stop the VM but do not delete it, for debugging. |
 | `--remove-leftovers` | off | First delete VMs that crashed runs left behind. Without it they are only listed. |

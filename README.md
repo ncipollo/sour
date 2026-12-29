@@ -97,6 +97,7 @@ Runs a throwaway VM until it shuts down, something fails, or you interrupt it.
 |---|---|---|
 | `--policy <file>` | required | The [network policy](docs/policy.md). |
 | `--image <name>` | `sour-golden-base` | The golden image to clone. |
+| `--volume <name[:ro]>` | none | Attach a [volume](#sour-volume) at `/Volumes/<name>`, read-only with `:ro`. Repeat for more. |
 | `--headless` | off | Run without a window. Use `tart exec <vm> ...` to work in it. |
 | `--keep-vm` | off | Stop the VM but do not delete it, for debugging. |
 | `--remove-leftovers` | off | First delete VMs that crashed runs left behind. Without it they are only listed. |
@@ -115,6 +116,24 @@ never prints it.
 The VM is not created until the proxy has loaded the policy. If the proxy or the virtual network
 fails, the VM is stopped. Exit status is 0 when the VM shut down cleanly, 1 for any failure,
 including an interrupt, and 2 for bad arguments.
+
+### `sour volume`
+
+A volume is a disk image on your Mac that outlives runs, for caches, checkouts and build output.
+
+```sh
+sour volume create cache --size 50G
+sour run --policy policy.toml --volume cache
+sour volume list
+sour volume delete cache
+```
+
+The size is a limit in `M`, `G` or `T`; the image only takes up what is written. `delete` asks first
+unless given `--yes`. One run at a time can use a volume. Creating one needs macOS 26 or later.
+
+A volume carries whatever a run leaves on it, including anything malicious, into later runs, which
+may have a broader policy. Keep separate volumes for separate levels of trust, or attach with `:ro`.
+See [docs/volume.md](docs/volume.md).
 
 ### `sour image build`
 
@@ -258,6 +277,8 @@ Changing the guest's proxy settings removes its access rather than widening it.
   without a shell may not see them, and then has no network.
 - Rules apply to the whole VM, not to individual programs in it.
 - Apple allows at most two running macOS VMs per Mac.
+- [Volumes](#sour-volume) keep what a run writes, so runs that share one are not isolated from each
+  other.
 - The proxy is the one path to your Mac. `sour` also parses untrusted network frames from the
   guest, which makes that code security-critical.
 - **Allowed domains are a data path.** Anything the guest can read can be sent to a domain you

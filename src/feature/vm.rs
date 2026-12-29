@@ -10,4 +10,4 @@ pub mod tart;
 
 pub use lifecycle::Vms;
 pub use name::{InvalidVmName, THROWAWAY_PREFIX, ThrowawayName, VmName};
-pub use run_args::{Display, RunOptions};
+pub use run_args::{Disk, Display, RunOptions};

@@ -1,9 +1,13 @@
+use std::path::Path;
 use std::process::ExitCode;
 
-use clap::{Args, Subcommand};
+use clap::{Args, Subcommand, ValueEnum};
 
 use crate::cli::report;
-use crate::feature::stub;
+use crate::feature::command::SystemRunner;
+use crate::feature::data_dir::data_dir;
+use crate::feature::doctor::{Context, DEFAULT_IMAGE, Platform};
+use crate::feature::image::{self, BuildOptions, Flavor};
 
 #[derive(Args)]
 pub struct ImageArgs {
@@ -14,11 +18,62 @@ pub struct ImageArgs {
 #[derive(Subcommand)]
 enum ImageCommand {
     /// Build the golden VM image.
-    Build,
+    Build {
+        /// The upstream image to start from.
+        #[arg(long, value_enum, default_value_t = FlavorArg::Base)]
+        flavor: FlavorArg,
+        /// Name of the local image [default: sour-golden-<flavor>].
+        #[arg(long)]
+        name: Option<String>,
+        /// Replace an existing image without asking.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Used by the build script: create the proxy CA and print the certificate's path.
+    #[command(hide = true)]
+    EnsureCa,
+    /// Used by the build script: run a VM with no network access until it shuts down.
+    #[command(hide = true)]
+    Boot { name: String },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum FlavorArg {
+    Base,
+    Xcode,
+}
+
+impl From<FlavorArg> for Flavor {
+    fn from(flavor: FlavorArg) -> Self {
+        match flavor {
+            FlavorArg::Base => Self::Base,
+            FlavorArg::Xcode => Self::Xcode,
+        }
+    }
 }
 
 pub fn run(args: ImageArgs) -> ExitCode {
     match args.command {
-        ImageCommand::Build => report(stub::not_implemented("image build")),
+        ImageCommand::Build { flavor, name, yes } => report(build(BuildOptions {
+            flavor: flavor.into(),
+            name,
+            assume_yes: yes,
+        })),
+        ImageCommand::EnsureCa => report(image::ensure_ca().map(|path| print_path(&path))),
+        ImageCommand::Boot { name } => report(image::boot(&name)),
     }
+}
+
+fn build(options: BuildOptions) -> Result<(), image::ImageError> {
+    let context = Context {
+        runner: &SystemRunner,
+        platform: Platform::current(),
+        data_dir: data_dir(),
+        image: DEFAULT_IMAGE.to_owned(),
+    };
+    image::build(&context, &options)
+}
+
+fn print_path(path: &Path) {
+    println!("{}", path.display());
 }

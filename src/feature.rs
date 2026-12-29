@@ -4,5 +4,6 @@ pub mod command;
 pub mod data_dir;
 pub mod doctor;
 pub mod policy;
+pub mod proxy;
 pub mod stub;
 pub mod vm;

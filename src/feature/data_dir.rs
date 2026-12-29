@@ -14,3 +14,8 @@ pub fn data_dir() -> Option<PathBuf> {
 pub fn proxy_config_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("mitmproxy")
 }
+
+/// The public CA certificate. The private key lives beside it and never leaves the host.
+pub fn ca_certificate(data_dir: &Path) -> PathBuf {
+    proxy_config_dir(data_dir).join("mitmproxy-ca-cert.pem")
+}

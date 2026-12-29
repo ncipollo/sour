@@ -1,16 +1,15 @@
 use std::path::Path;
 
-use crate::feature::data_dir::proxy_config_dir;
+use crate::feature::data_dir::ca_certificate;
 use crate::feature::doctor::CheckResult;
 
 const NAME: &str = "proxy CA";
-const CA_CERTIFICATE: &str = "mitmproxy-ca-cert.pem";
 
 pub(super) fn check(data_dir: Option<&Path>) -> CheckResult {
     let Some(data_dir) = data_dir else {
         return CheckResult::fail(NAME, "no home directory", "set HOME");
     };
-    if proxy_config_dir(data_dir).join(CA_CERTIFICATE).is_file() {
+    if ca_certificate(data_dir).is_file() {
         CheckResult::pass(NAME, "present")
     } else {
         CheckResult::pass(NAME, "not created yet; it is generated on first use")
@@ -31,9 +30,9 @@ mod tests {
         assert_eq!(missing.status, Status::Pass);
         assert!(missing.detail.contains("first use"));
 
-        let config = proxy_config_dir(dir.path());
-        fs::create_dir_all(&config).unwrap();
-        fs::write(config.join(CA_CERTIFICATE), "").unwrap();
+        let certificate = ca_certificate(dir.path());
+        fs::create_dir_all(certificate.parent().unwrap()).unwrap();
+        fs::write(certificate, "").unwrap();
         assert_eq!(check(Some(dir.path())).detail, "present");
     }
 

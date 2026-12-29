@@ -5,4 +5,4 @@ pub mod data_dir;
 pub mod doctor;
 pub mod policy;
 pub mod stub;
-pub mod tart;
+pub mod vm;

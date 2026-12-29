@@ -1,6 +1,6 @@
 use crate::feature::command::{CommandError, CommandRunner};
 use crate::feature::doctor::CheckResult;
-use crate::feature::tart::TART;
+use crate::feature::vm::tart::TART;
 
 type Version = (u32, u32, u32);
 

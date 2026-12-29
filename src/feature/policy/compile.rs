@@ -7,6 +7,7 @@ use crate::feature::policy::env::check_env;
 use crate::feature::policy::host::Host;
 use crate::feature::policy::inject::compile_injections;
 use crate::feature::policy::method::compile_methods;
+use crate::feature::policy::path::compile_paths;
 use crate::feature::policy::{CompiledInjection, DenyRule, Policy, PolicyError, Rule, VERSION};
 
 /// A validated, normalized policy. Serialized as JSON, it is the contract with proxy backends.
@@ -29,6 +30,8 @@ pub struct CompiledRule {
     pub ports: Option<Vec<u16>>,
     /// Uppercase. `None` is every method.
     pub methods: Option<Vec<String>>,
+    /// Exact paths and prefixes ending in `/*`. `None` is every path.
+    pub paths: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,6 +72,7 @@ fn compile_rule(rule: &Rule) -> Result<CompiledRule, PolicyError> {
         host,
         ports: Some(compile_ports(&rule.host, &rule.ports)?),
         methods: compile_methods(&rule.host, rule.methods.as_deref())?,
+        paths: compile_paths(&rule.host, rule.paths.as_deref())?,
     })
 }
 
@@ -80,6 +84,7 @@ fn compile_deny(rule: &DenyRule) -> Result<CompiledRule, PolicyError> {
         host,
         ports: ports.map(|p| compile_ports(&rule.host, p)).transpose()?,
         methods: compile_methods(&rule.host, rule.methods.as_deref())?,
+        paths: compile_paths(&rule.host, rule.paths.as_deref())?,
     })
 }
 
@@ -141,6 +146,7 @@ mod tests {
                 host: "xn--bcher-kva.example".to_owned(),
                 ports: Some(vec![80, 443]),
                 methods: None,
+                paths: None,
             }]
         );
     }
@@ -162,6 +168,16 @@ mod tests {
             ("host = 'a.com'\nports = [65536]", "invalid port 65536"),
             ("host = 'a.com'\nports = [-1]", "invalid port -1"),
             ("host = 'a.com'\nmethods = []", "empty `methods`"),
+            ("host = 'a.com'\npaths = []", "empty `paths`"),
+            ("host = 'a.com'\npaths = ['']", "invalid path"),
+            ("host = 'a.com'\npaths = ['a']", "invalid path"),
+            ("host = 'a.com'\npaths = ['/a*']", "invalid path"),
+            ("host = 'a.com'\npaths = ['/*/a']", "invalid path"),
+            ("host = 'a.com'\npaths = ['/a?b']", "invalid path"),
+            ("host = 'a.com'\npaths = ['/a%20b']", "invalid path"),
+            ("host = 'a.com'\npaths = ['/a/../b']", "invalid path"),
+            ("host = 'a.com'\npaths = ['//a']", "invalid path"),
+            ("host = 'a.com'\npaths = ['/a//*']", "invalid path"),
             ("host = 'a.com'\nmethods = ['']", "invalid method"),
             ("host = 'a.com'\nmethods = ['GET /']", "invalid method"),
             ("host = 'a.com'\nmethods = ['connect']", "invalid method"),

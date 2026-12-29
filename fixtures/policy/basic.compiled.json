@@ -1,12 +1,12 @@
 {
   "version": 1,
   "allow": [
-    { "match": "exact", "host": "github.com", "ports": [443], "methods": null },
-    { "match": "subdomain", "host": "githubusercontent.com", "ports": [443], "methods": null },
-    { "match": "exact", "host": "example.org", "ports": [80, 443], "methods": null },
-    { "match": "exact", "host": "xn--bcher-kva.example", "ports": [443], "methods": null },
-    { "match": "ip", "host": "203.0.113.7", "ports": [443], "methods": null },
-    { "match": "ip", "host": "2001:db8::1", "ports": [8443], "methods": null }
+    { "match": "exact", "host": "github.com", "ports": [443], "methods": null, "paths": null },
+    { "match": "subdomain", "host": "githubusercontent.com", "ports": [443], "methods": null, "paths": null },
+    { "match": "exact", "host": "example.org", "ports": [80, 443], "methods": null, "paths": null },
+    { "match": "exact", "host": "xn--bcher-kva.example", "ports": [443], "methods": null, "paths": null },
+    { "match": "ip", "host": "203.0.113.7", "ports": [443], "methods": null, "paths": null },
+    { "match": "ip", "host": "2001:db8::1", "ports": [8443], "methods": null, "paths": null }
   ],
   "deny": [],
   "inject": []

@@ -1,0 +1,20 @@
+version = 1
+
+[[allow]]
+host = "api.example.com"
+paths = ["/v1/*", "/health"]
+
+[[allow]]
+host = "files.example.com"
+
+[[deny]]
+host = "files.example.com"
+paths = ["/Admin", "/private/*"]
+
+[[deny]]
+host = "files.example.com"
+methods = ["DELETE"]
+paths = ["/keep/*"]
+
+[[allow]]
+host = "plain.example.com"

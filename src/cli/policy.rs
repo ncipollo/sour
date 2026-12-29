@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
@@ -15,29 +15,33 @@ pub struct PolicyArgs {
 #[derive(Subcommand)]
 enum PolicyCommand {
     /// Check a network policy file.
-    Check {
-        /// The policy file.
-        file: PathBuf,
-        /// Also print whether this destination is allowed, as host or host:port (default 443).
-        #[arg(long)]
-        host: Option<String>,
-        /// Ask about this method. Without it: whether any method could be allowed.
-        #[arg(long, requires = "host")]
-        method: Option<String>,
-    },
+    Check(CheckArgs),
+}
+
+#[derive(Args)]
+struct CheckArgs {
+    /// The policy file.
+    file: PathBuf,
+    /// Also print whether this destination is allowed, as host or host:port (default 443).
+    #[arg(long)]
+    host: Option<String>,
+    /// Ask about this method. Without it: whether any method could be allowed.
+    #[arg(long, requires = "host")]
+    method: Option<String>,
+    /// Ask about this URL path. Without it: whether any path could be allowed.
+    #[arg(long, requires = "host")]
+    path: Option<String>,
 }
 
 pub fn run(args: PolicyArgs) -> ExitCode {
     match args.command {
-        PolicyCommand::Check { file, host, method } => {
-            report(check(&file, host.as_deref(), method.as_deref()))
-        }
+        PolicyCommand::Check(args) => report(check(&args)),
     }
 }
 
-fn check(file: &Path, host: Option<&str>, method: Option<&str>) -> Result<(), PolicyError> {
-    let compiled = policy::compile(&policy::load(file)?)?;
-    let Some(host) = host else {
+fn check(args: &CheckArgs) -> Result<(), PolicyError> {
+    let compiled = policy::compile(&policy::load(&args.file)?)?;
+    let Some(host) = &args.host else {
         println!(
             "policy is valid ({} allow rules, {} deny rules, {} inject rules)",
             compiled.allow.len(),
@@ -46,12 +50,21 @@ fn check(file: &Path, host: Option<&str>, method: Option<&str>) -> Result<(), Po
         );
         return Ok(());
     };
-    let target: Target = host.parse()?;
-    let mut access = Access::new(&target.host, target.port);
-    if let Some(method) = method {
-        access = access.with_method(method)?;
-    }
-    let allowed = compiled.matching_rule(&access).is_some();
+    let allowed = compiled.matching_rule(&args.access(host)?).is_some();
     println!("{}", if allowed { "allow" } else { "deny" });
     Ok(())
+}
+
+impl CheckArgs {
+    fn access(&self, host: &str) -> Result<Access, PolicyError> {
+        let target: Target = host.parse()?;
+        let mut access = Access::new(&target.host, target.port);
+        if let Some(method) = &self.method {
+            access = access.with_method(method)?;
+        }
+        if let Some(path) = &self.path {
+            access = access.with_path(path);
+        }
+        Ok(access)
+    }
 }

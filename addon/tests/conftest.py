@@ -8,7 +8,7 @@ sys.path.insert(0, str(ADDON_DIR))
 
 
 def compiled(*rules, deny=(), inject=()):
-    """A compiled policy from (match, host, ports[, methods]) tuples and (host, header)
+    """A compiled policy from (match, host, ports[, methods[, paths]]) tuples and (host, header)
     injections."""
     injections = [{"host": h, "header": n} for h, n in inject]
     return json.dumps(
@@ -21,8 +21,9 @@ def compiled(*rules, deny=(), inject=()):
     ).encode()
 
 
-def rule_json(match, host, ports, methods=None):
-    return {"match": match, "host": host, "ports": ports and list(ports), "methods": methods}
+def rule_json(match, host, ports, methods=None, paths=None):
+    ports = ports and list(ports)
+    return {"match": match, "host": host, "ports": ports, "methods": methods, "paths": paths}
 
 
 # The log format of docs/log.md: event -> fields besides `ts` and `event`.

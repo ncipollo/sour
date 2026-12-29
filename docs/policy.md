@@ -19,13 +19,13 @@ Check a file, and optionally a destination, with:
 ```sh
 sour policy check policy.toml
 sour policy check policy.toml --host example.com:80
-sour policy check policy.toml --host api.github.com --method POST
+sour policy check policy.toml --host api.github.com --method POST --path /user
 ```
 
 The command exits 0 when the file is valid, whether the destination is allowed or
 denied; it prints `allow` or `deny`. It exits 1 with a one-line message when the
-file or the destination is invalid. The port defaults to 443. Without `--method`,
-the answer is whether any method could be allowed.
+file or the destination is invalid. The port defaults to 443. Without `--method`
+or `--path`, the answer is whether any method or path could be allowed.
 
 ## Format
 
@@ -36,10 +36,12 @@ the answer is whether any method could be allowed.
 | `allow.host` | yes | A hostname, `*.` followed by a hostname, or an IP address. |
 | `allow.ports` | no | Ports from 1 to 65535. Defaults to `[443]`. |
 | `allow.methods` | no | HTTP [methods](#methods), such as `["GET", "HEAD"]`. Defaults to all. |
+| `allow.paths` | no | [URL paths](#paths), such as `["/v1/*"]`. Defaults to all. |
 | `deny` | no | A list of [exceptions](#deny-rules) to the `allow` rules. |
 | `deny.host` | yes | A hostname, `*.` followed by a hostname, or an IP address. |
 | `deny.ports` | no | Ports from 1 to 65535. Defaults to **all ports**. |
 | `deny.methods` | no | HTTP [methods](#methods). Defaults to all. |
+| `deny.paths` | no | [URL paths](#paths). Defaults to all. |
 | `inject` | no | A list of [headers to add](#injecting-secrets) to requests. |
 | `inject.host` | yes | An exact hostname or IP address that some `allow` rule covers. |
 | `inject.header` | yes | The header to set. |
@@ -134,6 +136,46 @@ This limits the method of a request, not what the server does with it:
 - Some APIs change data on a `GET`, or let a header such as
   `X-HTTP-Method-Override` replace the method. Prefer a key that is itself
   read-only.
+
+## Paths
+
+`paths` limits a rule to some URL paths, for HTTP and HTTPS:
+
+```toml
+version = 1
+
+[[allow]]
+host = "api.github.com"
+paths = ["/repos/ncipollo/sour", "/repos/ncipollo/sour/*"]
+
+[[deny]]
+host = "api.github.com"
+paths = ["/repos/ncipollo/sour/actions/secrets/*"]
+```
+
+- An entry is an exact path, or a prefix ending in `/*`. `/v1/*` covers `/v1/` and
+  everything below it, but not `/v1`. `*` means nothing elsewhere.
+- Entries are written decoded, in printable ASCII: `/a b`, not `/a%20b`.
+- The query string is ignored.
+- `CONNECT` has no path. A `deny` with `paths` does not block the tunnel; each
+  request inside it is checked.
+- An `allow` path matches exactly. A `deny` path also ignores case and a trailing
+  slash, so `/admin` denies `/Admin/`, and `/admin/*` denies `/admin`.
+
+The request's path is percent-decoded once before it is compared. On a host and port
+that any rule with `paths` covers, a path that a server could read in more than one
+way is refused:
+
+- `.` or `..` segments, and repeated slashes, however encoded
+- encoded slashes (`%2F`), backslashes and `;`
+- a `%` left after decoding, or not followed by two hex digits
+- control characters, `#`, and anything outside ASCII
+
+This also refuses some legitimate URLs, such as a GitLab project written as
+`group%2Fproject`. Hosts without path rules are not affected.
+
+A server may still have other names for one resource, such as a numeric ID. To
+protect something, allow only the paths needed rather than denying the others.
 
 ## Addresses on the host and local network
 
@@ -244,11 +286,11 @@ replaces what they send.
 {
   "version": 1,
   "allow": [
-    { "match": "exact", "host": "github.com", "ports": [443], "methods": null },
-    { "match": "subdomain", "host": "githubusercontent.com", "ports": [443], "methods": ["GET"] },
-    { "match": "ip", "host": "2001:db8::1", "ports": [8443], "methods": null }
+    { "match": "exact", "host": "github.com", "ports": [443], "methods": null, "paths": null },
+    { "match": "subdomain", "host": "githubusercontent.com", "ports": [443], "methods": ["GET"], "paths": ["/a/*"] },
+    { "match": "ip", "host": "2001:db8::1", "ports": [8443], "methods": null, "paths": null }
   ],
-  "deny": [{ "match": "exact", "host": "gist.github.com", "ports": null, "methods": null }],
+  "deny": [{ "match": "exact", "host": "gist.github.com", "ports": null, "methods": null, "paths": null }],
   "inject": [{ "host": "github.com", "header": "Authorization" }]
 }
 ```
@@ -260,6 +302,7 @@ replaces what they send.
 | `allow[].host` | The normalized name or address. For `subdomain`, the part after `*.`. |
 | `allow[].ports` | Sorted, without duplicates. |
 | `allow[].methods` | Uppercase, sorted, without duplicates, or `null` for every method. |
+| `allow[].paths` | Exact paths and `/*` prefixes, sorted, or `null` for every path. |
 | `deny[]` | The same fields. `ports` is `null` for every port. |
 | `inject[].host` | The normalized name or address. |
 | `inject[].header` | The header name. |
@@ -271,4 +314,5 @@ file, an argument list or an environment variable.
 
 `fixtures/policy/` holds test cases shared by every implementation: for each
 `<name>.toml`, the expected `<name>.compiled.json` and a `<name>.vectors.json`
-list of `{ host, port, method, allowed }`, where `method` is optional.
+list of `{ host, port, method, path, allowed }`, where `method` and `path` are
+optional.

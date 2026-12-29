@@ -1,7 +1,7 @@
 {
   "version": 1,
   "allow": [
-    { "match": "exact", "host": "api.example.com", "ports": [443, 8443], "methods": null }
+    { "match": "exact", "host": "api.example.com", "ports": [443, 8443], "methods": null, "paths": null }
   ],
   "deny": [],
   "inject": [

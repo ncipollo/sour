@@ -40,8 +40,15 @@ def test_non_public_addresses(address):
 def test_public_addresses_and_listed_ones():
     assert is_public("1.1.1.1") and is_public("2606:4700:4700::1111")
     policy = Policy(compiled(("ip", "127.0.0.1", [80])))
-    assert policy.may_connect("127.0.0.1", 80)
-    assert not policy.may_connect("127.0.0.1", 22)
+    assert policy.address_refusal("127.0.0.1", 80) is None
+    assert policy.address_refusal("127.0.0.1", 22)
+
+
+@pytest.mark.parametrize("address", ["1.1.1.1", "::ffff:1.1.1.1", "64:ff9b::101:101"])
+def test_a_denied_address_is_refused_even_though_it_is_public(address):
+    policy = Policy(compiled(("exact", "a.com", [443]), deny=[("ip", "1.1.1.1", None)]))
+    assert policy.address_refusal(address, 443) == "resolves to a denied address"
+    assert policy.address_refusal("8.8.8.8", 443) is None
 
 
 @pytest.mark.parametrize(
@@ -49,12 +56,13 @@ def test_public_addresses_and_listed_ones():
     [
         b"",
         b"{}",
-        b'{"version": 2, "allow": [], "inject": []}',
-        b'{"version": true, "allow": [], "inject": []}',
-        b'{"version": 1, "allow": [], "inject": [], "allow_all": true}',
-        b'{"version": 1, "allow": []}',
-        b'{"version": 1, "allow": [], "inject": [{"host": "a.com"}]}',
-        b'{"version": 1, "allow": [], "inject": [{"host": "a.com", "header": "X", "value": "v"}]}',
+        b'{"version": 2, "allow": [], "deny": [], "inject": []}',
+        b'{"version": true, "allow": [], "deny": [], "inject": []}',
+        b'{"version": 1, "allow": [], "deny": [], "inject": [], "allow_all": true}',
+        b'{"version": 1, "allow": [], "inject": []}',
+        b'{"version": 1, "allow": [], "deny": []}',
+        b'{"version": 1, "allow": [], "deny": [], "inject": [{"host": "a.com"}]}',
+        b'{"version": 1, "allow": [], "deny": [], "inject": [{"host": "a.com", "header": "X", "value": "v"}]}',
         compiled(inject=[("a b", "X-Key")]),
         compiled(inject=[("a.com", "X Key")]),
         compiled(("any", "a.com", [443])),
@@ -62,6 +70,9 @@ def test_public_addresses_and_listed_ones():
         compiled(("ip", "a.com", [443])),
         compiled(("exact", "a.com", [])),
         compiled(("exact", "a.com", [0])),
+        b'{"version": 1, "allow": [{"match": "exact", "host": "a.com", "ports": null}], "deny": [], "inject": []}',
+        compiled(deny=[("exact", "a.com", [])]),
+        compiled(deny=[("any", "a.com", None)]),
     ],
 )
 def test_invalid_policies_are_rejected(document):

@@ -118,6 +118,21 @@ def test_names_are_checked_again_when_the_connection_looks_them_up(addon):
         asyncio.run(connect())
 
 
+def test_a_deny_beats_an_allow(addon):
+    addon.policy = Policy(
+        compiled(("subdomain", "google.com", [443]), deny=[("exact", "mail.google.com", None)])
+    )
+    connect = request_to("mail.google.com", 443, method="CONNECT")
+    assert run(addon.http_connect, connect).response.status_code == 403
+    assert events(addon)[-1]["reason"] == "denied by policy"
+
+    data = type("Data", (), {"server": tflow.tflow().server_conn})()
+    data.server.address = ("mail.google.com", 443)
+    addon.server_connect(data)
+    assert data.server.error
+    assert events(addon)[-1]["reason"] == "denied by policy"
+
+
 def test_outbound_connections_outside_the_policy_are_refused(addon):
     flow = tflow.tflow()
     data = type("Data", (), {"server": flow.server_conn})()

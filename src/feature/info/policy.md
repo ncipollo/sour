@@ -43,10 +43,28 @@ commands and reads no variables.
 | `allow` | no | A list of rules. With none, everything is denied. |
 | `allow.host` | yes | A hostname, `*.` followed by a hostname, or an IP address. No scheme, port or path. |
 | `allow.ports` | no | Ports from 1 to 65535. Defaults to `[443]`. |
+| `deny` | no | Exceptions to `allow`, below. |
+| `deny.host` | yes | The same forms as `allow.host`. |
+| `deny.ports` | no | Defaults to **all ports**. |
 | `inject` | no | Headers added on the host: `sour info secrets`. |
 | `env` | no | Environment variables to set in the VM, below. |
 
 Unknown keys are errors.
+
+## Deny rules
+
+Carve an exception out of an `allow` rule. A matching `deny` always wins.
+
+```toml
+version = 1
+
+[[allow]]
+host = "*.google.com"
+
+# Every port, unless `ports` is given.
+[[deny]]
+host = "mail.google.com"
+```
 
 ## Environment variables in the VM
 
@@ -65,7 +83,8 @@ GITHUB_TOKEN = "placeholder"
 
 ## Matching
 
-- A destination is allowed when one rule lists its port and covers its host.
+- A destination is allowed when an `allow` rule lists its port and covers its host, and no `deny`
+  rule does.
 - `example.com` covers only itself. `*.example.com` covers names below it, not `example.com`; list
   both if both are needed. `*.com` is rejected.
 - An IP address is denied unless listed. A name rule never covers an address.

@@ -18,7 +18,7 @@ pub use compile::{CompiledPolicy, CompiledRule, MatchKind, compile};
 pub use error::PolicyError;
 pub use inject::CompiledInjection;
 pub use load::{load, parse};
-pub use model::{Injection, Policy, Rule};
+pub use model::{DenyRule, Injection, Policy, Rule};
 pub use target::Target;
 pub use template::{Part, Source, TemplateError, ValueTemplate};
 

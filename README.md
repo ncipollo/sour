@@ -191,7 +191,12 @@ ports = [80, 443]
 
 [[allow]]
 host = "*.example.org"   # subdomains only, not example.org itself
+
+[[deny]]
+host = "private.example.org"   # an exception; every port unless `ports` is given
 ```
+
+A matching `deny` rule always beats an `allow` rule.
 
 The full format and matching rules are in [docs/policy.md](docs/policy.md).
 

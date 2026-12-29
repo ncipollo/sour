@@ -33,6 +33,9 @@ file or the destination is invalid. The port defaults to 443.
 | `allow` | no | A list of rules. With none, everything is denied. |
 | `allow.host` | yes | A hostname, `*.` followed by a hostname, or an IP address. |
 | `allow.ports` | no | Ports from 1 to 65535. Defaults to `[443]`. |
+| `deny` | no | A list of [exceptions](#deny-rules) to the `allow` rules. |
+| `deny.host` | yes | A hostname, `*.` followed by a hostname, or an IP address. |
+| `deny.ports` | no | Ports from 1 to 65535. Defaults to **all ports**. |
 | `inject` | no | A list of [headers to add](#injecting-secrets) to requests. |
 | `inject.host` | yes | An exact hostname or IP address that some `allow` rule covers. |
 | `inject.header` | yes | The header to set. |
@@ -43,8 +46,8 @@ Unknown keys are errors. Plain HTTP on port 80 has to be listed explicitly.
 
 ## Matching rules
 
-A destination is a host and a port. It is allowed when some rule lists the port
-and covers the host.
+A destination is a host and a port. It is allowed when some `allow` rule lists the
+port and covers the host, and no `deny` rule does.
 
 Hosts, in the policy and in requests, are normalized like this:
 
@@ -72,6 +75,31 @@ A wildcard must be the whole leftmost label, and what follows it must have at
 least two labels, so `*.com` is rejected. IP addresses are denied unless listed;
 a name rule never covers an address. Matching is on the text of the request
 only: no name is resolved.
+
+## Deny rules
+
+A `deny` rule carves an exception out of an `allow` rule, such as one host under a
+wildcard:
+
+```toml
+version = 1
+
+[[allow]]
+host = "*.google.com"
+
+[[deny]]
+host = "mail.google.com"
+```
+
+- A matching `deny` always beats an `allow`, whatever their order or how specific
+  they are.
+- Without `ports` it covers every port, unlike `allow`, which defaults to 443.
+- `host` follows the same rules as in `allow`, so `*.example.com` does not deny
+  `example.com` itself.
+- Denying an IP address also refuses a name that resolves to it, including its
+  IPv4-mapped and NAT64 forms. Denying a name does not deny its addresses: another
+  allowed name may lead to the same server.
+- There is still no "allow all": anything no `allow` rule covers is denied.
 
 ## Addresses on the host and local network
 
@@ -186,6 +214,7 @@ replaces what they send.
     { "match": "subdomain", "host": "githubusercontent.com", "ports": [443] },
     { "match": "ip", "host": "2001:db8::1", "ports": [8443] }
   ],
+  "deny": [{ "match": "exact", "host": "gist.github.com", "ports": null }],
   "inject": [{ "host": "github.com", "header": "Authorization" }]
 }
 ```
@@ -196,6 +225,7 @@ replaces what they send.
 | `allow[].match` | `exact`, `subdomain` or `ip`. |
 | `allow[].host` | The normalized name or address. For `subdomain`, the part after `*.`. |
 | `allow[].ports` | Sorted, without duplicates. |
+| `deny[]` | The same fields. `ports` is `null` for every port. |
 | `inject[].host` | The normalized name or address. |
 | `inject[].header` | The header name. |
 

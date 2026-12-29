@@ -82,6 +82,7 @@ mod tests {
             policy: CompiledPolicy {
                 version: 1,
                 allow: Vec::new(),
+                deny: Vec::new(),
                 inject: Vec::new(),
             },
             injected: Vec::new(),

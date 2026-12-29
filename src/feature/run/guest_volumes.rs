@@ -49,7 +49,8 @@ mod tests {
         // Stands in for `sudo`, and records what it was asked to run.
         let sudo = dir.path().join("sudo");
         let calls = dir.path().join("calls");
-        let record = format!("#!/bin/sh\necho \"$@\" >>'{}'\n", calls.display());
+        // Not `echo`, which in some shells takes a leading `-n` as its own.
+        let record = format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >>'{}'\n", calls.display());
         fs::write(&sudo, record).unwrap();
         fs::set_permissions(&sudo, fs::Permissions::from_mode(0o755)).unwrap();
         let path = format!("{root}:/usr/bin:/bin");

@@ -1,0 +1,67 @@
+# The golden image
+
+Each run clones a throwaway VM from a local golden image. `sour image build`
+makes that image with `scripts/build-image.sh`, which is embedded in the binary.
+
+**Never push the built image to a registry or share it.** The macOS license does
+not allow redistributing it, and `sour` has no command that does so. The upstream
+image is downloaded by you, from its public registry, when you build.
+
+## Building
+
+```sh
+sour image build                  # sour-golden-base, about 34 GB to download
+sour image build --flavor xcode   # sour-golden-xcode, about 70 GB to download
+sour image build --name my-image  # another local name
+```
+
+An existing image of the same name is replaced only after you confirm, or with
+`--yes`. The new image is built aside and takes the name only once it is
+complete, so a failed build leaves the old one in place.
+
+The script can also be run from a checkout, with `sour` on `PATH` or named by
+`SOUR_BIN`:
+
+```sh
+SOUR_BIN=target/release/sour scripts/build-image.sh --flavor base
+```
+
+The VM boots on `sour`'s virtual network with no proxy behind it, so it has no
+network access while it is provisioned. Everything is done through `tart exec`.
+
+## What it changes
+
+| Change | Where in the guest |
+|---|---|
+| The proxy CA **certificate** is trusted | System keychain, `/etc/sour/ca.pem` |
+| A CA bundle: the system roots and the proxy CA | `/etc/sour/ca-bundle.pem` |
+| HTTP and HTTPS proxy `198.18.0.1:8080` | Every network service |
+| `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` (both cases), `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS` | `/etc/sour/env.sh`, read from `/etc/zshenv` and `/etc/profile` |
+| A random password for `admin`, its login keychain and auto-login | |
+
+The environment variables are needed because command-line tools such as `curl`
+ignore the system proxy. They reach shells; a program started some other way, for
+example `tart exec <vm> curl ...`, does not get them.
+
+The password is stored on the host, readable only by you, in
+`~/Library/Application Support/sour/images/<name>.password`.
+
+## Checking that no private key is inside
+
+The CA private key stays in `~/Library/Application Support/sour/mitmproxy/` on
+the host. Only `mitmproxy-ca-cert.pem` is copied to the guest. To check an image,
+clone it, start the clone with `sour`'s network (`sour run`), and run in it:
+
+```sh
+# No private key in what the build wrote.
+grep -l 'PRIVATE KEY' /etc/sour/*            # prints nothing
+# No key to go with the certificate in the system keychain.
+security find-identity /Library/Keychains/System.keychain | grep -i mitmproxy  # prints nothing
+# No copy of the host's CA files anywhere.
+sudo find / -name 'mitmproxy-ca*' 2>/dev/null                                   # prints nothing
+```
+
+## Rebuilding
+
+Rebuild after deleting the data directory (which makes a new CA), and whenever
+you want a newer upstream image: `tart pull` it first, then `sour image build`.

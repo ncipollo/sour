@@ -16,6 +16,7 @@ use tokio::time;
 use crate::feature::network::{NetworkError, VirtualNetwork};
 use crate::feature::vm::tart::TART;
 use crate::feature::vm::{RunOptions, VmName};
+use crate::feature::watchdog::{self, Guard, Scope};
 
 const READY_INTERVAL: Duration = Duration::from_secs(2);
 /// Keeps one hung `tart exec` from hiding that the guest has come up.
@@ -64,12 +65,17 @@ impl Machine for SystemMachine {
     }
 
     fn boot(&self, options: RunOptions) -> io::Result<TartProcess> {
-        let mut child = options.spawn(Path::new(TART))?;
+        let (mut child, guard) = options.spawn(Path::new(TART))?;
         let group = libc::pid_t::try_from(child.id()).ok();
-        let exit = task::spawn_blocking(move || match child.wait() {
-            Ok(status) if status.success() => Ok(()),
-            Ok(status) => Err(status.to_string()),
-            Err(error) => Err(error.to_string()),
+        let exit = task::spawn_blocking(move || {
+            let result = child.wait();
+            // Held until now, so that `tart` dies with `sour` even if nothing waits for it.
+            guard.release();
+            match result {
+                Ok(status) if status.success() => Ok(()),
+                Ok(status) => Err(status.to_string()),
+                Err(error) => Err(error.to_string()),
+            }
         });
         Ok(TartProcess {
             exit: Some(exit),
@@ -98,19 +104,21 @@ impl Machine for SystemMachine {
 /// The script goes on standard input, so that it is not in the arguments of a host process.
 async fn pipe_to_guest(name: &VmName, script: &str) -> Result<(), String> {
     let describe = |error: io::Error| format!("cannot run `tart exec`: {error}");
-    let mut child = Command::new(TART)
+    let mut command = Command::new(TART);
+    command
         .args(["exec", "-i", name.as_str(), "bash", "-s"])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
-        .process_group(0)
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(describe)?;
+        .kill_on_drop(true);
+    let watch = watchdog::watch(command.as_std_mut(), Scope::Group).map_err(describe)?;
+    let mut child = command.spawn().map_err(describe)?;
+    let guard = child.id().map(|id| watch.guard(id));
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(script.as_bytes()).await.map_err(describe)?;
     }
     let output = child.wait_with_output().await.map_err(describe)?;
+    guard.into_iter().for_each(Guard::release);
     if output.status.success() {
         return Ok(());
     }
@@ -121,18 +129,28 @@ async fn pipe_to_guest(name: &VmName, script: &str) -> Result<(), String> {
 
 /// Not through `CommandRunner`, which would block the run while the command is under way.
 async fn guest_answers(name: &VmName) -> bool {
-    let status = Command::new(TART)
+    let mut command = Command::new(TART);
+    command
         .args(["exec", name.as_str(), "true"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        // As with `tart run`, a terminal's Ctrl-C should reach only `sour`.
-        .process_group(0)
-        .kill_on_drop(true)
-        .status();
-    time::timeout(READY_ATTEMPT_TIMEOUT, status)
-        .await
-        .is_ok_and(|status| status.is_ok_and(|status| status.success()))
+        .kill_on_drop(true);
+    // As with `tart run`, a terminal's Ctrl-C should reach only `sour`.
+    let Ok(watch) = watchdog::watch(command.as_std_mut(), Scope::Group) else {
+        return false;
+    };
+    let Ok(mut child) = command.spawn() else {
+        return false;
+    };
+    let guard = child.id().map(|id| watch.guard(id));
+    let status = time::timeout(READY_ATTEMPT_TIMEOUT, child.wait()).await;
+    let Ok(status) = status else {
+        // Dropping the guard kills an attempt that hangs.
+        return false;
+    };
+    guard.into_iter().for_each(Guard::release);
+    status.is_ok_and(|status| status.success())
 }
 
 impl Network for VirtualNetwork {

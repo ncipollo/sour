@@ -7,9 +7,11 @@ The code is broken down into two layers:
 - `cli` — The view layer, built with clap. `main` calls the top-level router in this module; each command gets its own file under `src/cli/` and is called from the router. No actual logic lives in this layer.
 - `feature` — Where all domain logic lives. The cli layer calls through to feature.
 
-Three parts are not Rust and are embedded in the binary: `addon/sour_policy.py`, the mitmproxy addon
+Four parts are not Rust and are embedded in the binary: `addon/sour_policy.py`, the mitmproxy addon
 that enforces the policy (tests: `pytest addon/tests`), `scripts/build-image.sh`, which builds the
-golden image, and `scripts/setup.sh`, which installs the tools (lint: `shellcheck scripts/*.sh`).
+golden image, `scripts/setup.sh`, which installs the tools, and `scripts/watchdog.sh`, which kills
+subprocesses when `sour` dies (lint: `shellcheck scripts/*.sh`). Start every subprocess through
+`feature::watchdog`.
 
 The tool only runs on macOS, but the crate must still compile and pass its unit tests on Linux so the `validate` workflow can use `ubuntu-latest`. Keep macOS-only code behind `cfg` gates.
 

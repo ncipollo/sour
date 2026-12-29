@@ -79,6 +79,9 @@ sour run --policy policy.toml
 A VM window opens. Use it as you like, then shut it down from inside or press Ctrl-C in the
 terminal. The VM is deleted and the path of the log is printed.
 
+Every process `sour` starts dies with it, even after `kill -9`. A killed run cannot delete its VM,
+which stays, stopped, until a run with `--remove-leftovers`.
+
 ## Usage
 
 **Setting up an agent?** Point it at `sour info`, which documents installing, configuring and running

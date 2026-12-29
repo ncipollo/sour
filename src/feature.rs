@@ -7,5 +7,5 @@ pub mod image;
 pub mod network;
 pub mod policy;
 pub mod proxy;
-pub mod stub;
+pub mod run;
 pub mod vm;

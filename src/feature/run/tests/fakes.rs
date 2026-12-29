@@ -1,0 +1,277 @@
+use std::cell::RefCell;
+use std::io;
+use std::net::SocketAddr;
+use std::os::unix::net::UnixDatagram;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+
+use tokio::sync::watch;
+
+use crate::feature::command::{CommandError, CommandOutput, CommandRunner};
+use crate::feature::network::NetworkError;
+use crate::feature::proxy::fake::{FakeHandle, FakeProxy};
+use crate::feature::proxy::{Proxy, ProxyConfig, ProxyError, ProxyHandle};
+use crate::feature::run::machine::{Machine, Network, Vm};
+use crate::feature::vm::RunOptions;
+
+/// Which step goes wrong.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Fail {
+    Nothing,
+    Checks,
+    Proxy,
+    Clone,
+    Network,
+    Spawn,
+    VmExit,
+    Delete,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(super) struct Journal(Arc<Mutex<Vec<String>>>);
+
+impl Journal {
+    fn add(&self, event: &str) {
+        self.0.lock().unwrap().push(event.to_owned());
+    }
+
+    pub(super) fn events(&self) -> Vec<String> {
+        self.0.lock().unwrap().clone()
+    }
+
+    pub(super) fn contains(&self, event: &str) -> bool {
+        self.count(event) > 0
+    }
+
+    pub(super) fn count(&self, event: &str) -> usize {
+        self.events().iter().filter(|found| *found == event).count()
+    }
+}
+
+/// Stands in for `tart` and `mitmdump`. Records `tart` subcommands that change something.
+pub(super) struct TestRunner {
+    journal: Journal,
+    fail: Fail,
+    vms: String,
+    signal: RefCell<Option<watch::Sender<bool>>>,
+}
+
+impl TestRunner {
+    pub(super) fn new(journal: &Journal, fail: Fail) -> Self {
+        let golden = r#"{"Name":"gold","Source":"local","Running":false}"#;
+        let vms = if fail == Fail::Checks {
+            "[]".to_owned()
+        } else {
+            format!("[{golden}]")
+        };
+        Self {
+            journal: journal.clone(),
+            fail,
+            vms,
+            signal: RefCell::new(None),
+        }
+    }
+
+    /// Also lists a VM whose owning process cannot exist.
+    pub(super) fn with_leftover(journal: &Journal) -> Self {
+        let mut runner = Self::new(journal, Fail::Nothing);
+        let leftover =
+            r#"{"Name":"sour-run-2147483000-0123abcd","Source":"local","Running":false}"#;
+        runner.vms = runner.vms.replace(']', &format!(",{leftover}]"));
+        runner
+    }
+
+    /// Sends a signal while the clone is being made.
+    pub(super) fn signal_on_clone(&self, signal: &watch::Sender<bool>) {
+        self.signal.replace(Some(signal.clone()));
+    }
+
+    // A VM that could not be deleted is still listed.
+    fn list(&self, deleting: Option<&str>) -> String {
+        match deleting {
+            Some(name) => format!(r#"[{{"Name":"{name}","Source":"local","Running":false}}]"#),
+            None => self.vms.clone(),
+        }
+    }
+}
+
+impl CommandRunner for TestRunner {
+    fn run(&self, program: &str, args: &[&str]) -> Result<CommandOutput, CommandError> {
+        let mut success = true;
+        let stdout = match (program, args) {
+            ("tart", ["--version"]) => "2.43.0".to_owned(),
+            ("mitmdump", ["--version"]) => "Mitmproxy: 12.3.2".to_owned(),
+            ("tart", ["list", ..]) => {
+                let events = self.journal.events();
+                let stuck = events.iter().find_map(|event| event.strip_prefix("stuck "));
+                self.list(stuck)
+            }
+            ("tart", [command, rest @ ..]) => {
+                self.journal.add(&format!("tart {command}"));
+                if *command == "clone"
+                    && let Some(signal) = self.signal.take()
+                {
+                    signal.send_replace(true);
+                }
+                if *command == "delete" && self.fail == Fail::Delete {
+                    self.journal.add(&format!("stuck {}", rest[0]));
+                    success = false;
+                }
+                success &= !(*command == "clone" && self.fail == Fail::Clone);
+                String::new()
+            }
+            _ => return Err(CommandError::NotFound(program.to_owned())),
+        };
+        Ok(CommandOutput {
+            success,
+            stdout,
+            stderr: "scripted failure".to_owned(),
+        })
+    }
+}
+
+pub(super) struct TestProxy {
+    journal: Journal,
+    inner: FakeProxy,
+}
+
+impl TestProxy {
+    pub(super) fn new(journal: &Journal, fail: Fail) -> Self {
+        let inner = if fail == Fail::Proxy {
+            FakeProxy::failing()
+        } else {
+            FakeProxy::new()
+        };
+        Self {
+            journal: journal.clone(),
+            inner,
+        }
+    }
+
+    pub(super) fn crash(&self) {
+        self.inner.crash();
+    }
+}
+
+pub(super) struct TestHandle {
+    journal: Journal,
+    inner: FakeHandle,
+}
+
+impl Proxy for &TestProxy {
+    type Handle = TestHandle;
+
+    async fn start(&self, config: ProxyConfig) -> Result<TestHandle, ProxyError> {
+        let inner = self.inner.start(config).await?;
+        self.journal.add("proxy ready");
+        Ok(TestHandle {
+            journal: self.journal.clone(),
+            inner,
+        })
+    }
+}
+
+impl ProxyHandle for TestHandle {
+    fn listen_addr(&self) -> SocketAddr {
+        self.inner.listen_addr()
+    }
+
+    fn ca_cert_path(&self) -> &std::path::Path {
+        self.inner.ca_cert_path()
+    }
+
+    async fn wait_exit(&mut self) -> String {
+        self.inner.wait_exit().await
+    }
+
+    async fn stop(self) {
+        self.journal.add("proxy stopped");
+    }
+}
+
+pub(super) struct TestMachine {
+    journal: Journal,
+    fail: Fail,
+    shutdown: watch::Sender<bool>,
+    broken: watch::Sender<bool>,
+    /// Keeps the guest ends open for as long as a real `tart` would.
+    links: Rc<RefCell<Vec<UnixDatagram>>>,
+}
+
+impl TestMachine {
+    pub(super) fn new(journal: &Journal, fail: Fail) -> Self {
+        Self {
+            journal: journal.clone(),
+            fail,
+            shutdown: watch::Sender::new(fail == Fail::VmExit),
+            broken: watch::Sender::new(false),
+            links: Rc::default(),
+        }
+    }
+
+    pub(super) fn shut_down(&self) {
+        self.shutdown.send_replace(true);
+    }
+
+    pub(super) fn break_network(&self) {
+        self.broken.send_replace(true);
+    }
+}
+
+pub(super) struct TestNetwork(watch::Receiver<bool>);
+
+pub(super) struct TestVm {
+    exit: watch::Receiver<bool>,
+    journal: Journal,
+    fails: bool,
+}
+
+impl Network for TestNetwork {
+    async fn wait_failure(&mut self) -> String {
+        let _ = self.0.wait_for(|&broken| broken).await;
+        "scripted failure".to_owned()
+    }
+}
+
+impl Vm for TestVm {
+    async fn wait(&mut self) -> Result<(), String> {
+        // `tart stop` ends the process, as does a shutdown from inside.
+        while !*self.exit.borrow() && !self.journal.contains("tart stop") {
+            tokio::task::yield_now().await;
+        }
+        if self.fails {
+            Err("exit status: 1".to_owned())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn kill(&mut self) {}
+}
+
+impl Machine for &TestMachine {
+    type Network = TestNetwork;
+    type Vm = TestVm;
+
+    fn network(&self, proxy: SocketAddr) -> Result<(TestNetwork, UnixDatagram), NetworkError> {
+        if self.fail == Fail::Network {
+            return Err(NetworkError::NotLoopback(proxy));
+        }
+        self.journal.add("network");
+        let (host, guest) = UnixDatagram::pair().map_err(NetworkError::Socket)?;
+        self.links.borrow_mut().push(host);
+        Ok((TestNetwork(self.broken.subscribe()), guest))
+    }
+
+    fn boot(&self, _options: RunOptions) -> io::Result<TestVm> {
+        if self.fail == Fail::Spawn {
+            return Err(io::Error::other("scripted failure"));
+        }
+        self.journal.add("tart run");
+        Ok(TestVm {
+            exit: self.shutdown.subscribe(),
+            journal: self.journal.clone(),
+            fails: self.fail == Fail::VmExit,
+        })
+    }
+}

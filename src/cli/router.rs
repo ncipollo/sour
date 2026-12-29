@@ -16,7 +16,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Run a command in a throwaway VM behind the network policy.
+    /// Run a throwaway VM behind the network policy.
     Run(RunArgs),
     /// Check that the host prerequisites are installed.
     Doctor(DoctorArgs),
@@ -52,9 +52,9 @@ mod tests {
     }
 
     #[test]
-    fn stub_subcommands_parse() {
+    fn subcommands_parse() {
         for args in [
-            &["sour", "run"][..],
+            &["sour", "run", "--policy", "policy.toml"][..],
             &["sour", "doctor"],
             &["sour", "image", "build"],
             &["sour", "policy", "check", "policy.toml"],

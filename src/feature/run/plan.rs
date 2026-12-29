@@ -1,0 +1,123 @@
+//! Everything settled before anything is created: checks, leftovers, policy and names.
+
+use std::fs::DirBuilder;
+use std::os::unix::fs::DirBuilderExt;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::feature::command::CommandRunner;
+use crate::feature::doctor::{self, Context, Platform};
+use crate::feature::policy::{self, CompiledPolicy};
+use crate::feature::run::{RunError, RunRequest};
+use crate::feature::vm::{Display, THROWAWAY_PREFIX, ThrowawayName, VmName, Vms};
+
+pub(super) struct Plan {
+    pub policy: CompiledPolicy,
+    pub image: VmName,
+    pub vm: ThrowawayName,
+    pub display: Display,
+    pub keep_vm: bool,
+    pub data_dir: PathBuf,
+    /// Holds this run's logs. It outlives the VM.
+    pub run_dir: PathBuf,
+}
+
+impl Plan {
+    pub(super) fn prepare(
+        runner: &dyn CommandRunner,
+        platform: &Platform,
+        data_dir: Option<PathBuf>,
+        request: &RunRequest,
+    ) -> Result<Self, RunError> {
+        doctor::require_for_run(&Context {
+            runner,
+            platform: platform.clone(),
+            data_dir: data_dir.clone(),
+            image: request.image.clone(),
+        })?;
+        let data_dir = data_dir.ok_or(RunError::NoHome)?;
+        handle_leftovers(&Vms::new(runner), request.remove_leftovers)?;
+        let policy = policy::compile(&policy::load(&request.policy)?)?;
+        let vm = ThrowawayName::generate();
+        let run_dir = create_run_dir(&data_dir, &vm)?;
+        Ok(Self {
+            policy,
+            image: VmName::new(&request.image)?,
+            display: if request.headless {
+                Display::Headless
+            } else {
+                Display::Window
+            },
+            keep_vm: request.keep_vm,
+            vm,
+            data_dir,
+            run_dir,
+        })
+    }
+
+    pub(super) fn log_path(&self) -> PathBuf {
+        self.run_dir.join("requests.jsonl")
+    }
+}
+
+fn handle_leftovers(vms: &Vms, remove: bool) -> Result<(), RunError> {
+    for leftover in vms.leftovers()? {
+        let name = leftover.name().as_str();
+        if remove {
+            vms.remove(&leftover)?;
+            eprintln!("sour: removed {name}, left over from an earlier run");
+        } else {
+            eprintln!(
+                "sour: {name} is left over from an earlier run; remove it with \
+                 `tart delete {name}` or `--remove-leftovers`"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// `runs/<UTC time>-<run id>`, readable only by the user.
+fn create_run_dir(data_dir: &Path, vm: &ThrowawayName) -> Result<PathBuf, RunError> {
+    let id = vm.name().as_str().trim_start_matches(THROWAWAY_PREFIX);
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    let run_dir = data_dir
+        .join("runs")
+        .join(format!("{}-{id}", timestamp(seconds)));
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&run_dir)
+        .map_err(RunError::Start)?;
+    Ok(run_dir)
+}
+
+/// `YYYYMMDD-HHMMSS` in UTC.
+fn timestamp(seconds: u64) -> String {
+    let time = libc::time_t::try_from(seconds).unwrap_or_default();
+    // SAFETY: `tm` is plain data, for which all zeroes is a valid value.
+    let mut parts: libc::tm = unsafe { std::mem::zeroed() };
+    // SAFETY: both pointers are valid for the duration of the call.
+    unsafe { libc::gmtime_r(&time, &mut parts) };
+    format!(
+        "{:04}{:02}{:02}-{:02}{:02}{:02}",
+        parts.tm_year + 1900,
+        parts.tm_mon + 1,
+        parts.tm_mday,
+        parts.tm_hour,
+        parts.tm_min,
+        parts.tm_sec
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timestamps_are_utc_and_sortable() {
+        assert_eq!(timestamp(0), "19700101-000000");
+        assert_eq!(timestamp(1_700_000_000), "20231114-221320");
+    }
+}

@@ -6,8 +6,9 @@ pub(crate) mod fake;
 use std::error::Error;
 use std::fmt;
 use std::io;
-use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
+
+use crate::feature::watchdog::{self, Scope};
 
 /// What a finished program reported.
 #[derive(Debug, Clone, Default)]
@@ -76,27 +77,37 @@ pub struct DetachedRunner;
 
 impl CommandRunner for SystemRunner {
     fn run(&self, program: &str, args: &[&str]) -> Result<CommandOutput, CommandError> {
-        capture(Command::new(program).args(args), program)
+        capture(Command::new(program).args(args), program, Scope::Tree)
     }
 }
 
 impl CommandRunner for DetachedRunner {
     fn run(&self, program: &str, args: &[&str]) -> Result<CommandOutput, CommandError> {
-        capture(Command::new(program).args(args).process_group(0), program)
+        capture(Command::new(program).args(args), program, Scope::Group)
     }
 }
 
-fn capture(command: &mut Command, program: &str) -> Result<CommandOutput, CommandError> {
-    let output = command
+fn capture(
+    command: &mut Command,
+    program: &str,
+    scope: Scope,
+) -> Result<CommandOutput, CommandError> {
+    let fail = |source: io::Error| match source.kind() {
+        io::ErrorKind::NotFound => CommandError::NotFound(program.to_owned()),
+        _ => CommandError::Io {
+            program: program.to_owned(),
+            source,
+        },
+    };
+    command
         .stdin(Stdio::null())
-        .output()
-        .map_err(|source| match source.kind() {
-            io::ErrorKind::NotFound => CommandError::NotFound(program.to_owned()),
-            _ => CommandError::Io {
-                program: program.to_owned(),
-                source,
-            },
-        })?;
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let watch = watchdog::watch(command, scope).map_err(fail)?;
+    let child = command.spawn().map_err(fail)?;
+    let guard = watch.guard(child.id());
+    let output = child.wait_with_output().map_err(fail)?;
+    guard.release();
     Ok(CommandOutput {
         success: output.status.success(),
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),

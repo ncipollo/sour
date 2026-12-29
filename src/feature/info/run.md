@@ -69,8 +69,9 @@ wait "$pid"   # 0: the VM shut down cleanly
 The shutdown command itself may report `Transport became inactive` as the guest goes away. Judge by
 `sour`'s exit status, not that command's.
 
-`kill -TERM "$pid"` also cleans up, but `sour` exits 1. Wait for it to finish. **Never use
-`kill -9`**: it leaves the VM behind.
+`kill -TERM "$pid"` also cleans up, but `sour` exits 1. Wait for it to finish. **Do not use
+`kill -9`**: the VM and proxy stop with `sour`, but the VM's disk is left on the Mac until a run with
+`--remove-leftovers`.
 
 ## Afterwards
 

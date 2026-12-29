@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
 use crate::feature::vm::VmName;
+use crate::feature::watchdog::{self, Guard, Scope};
 
 /// The descriptor `tart` finds the network socket on.
 const NETWORK_FD: RawFd = 3;
@@ -87,16 +88,14 @@ impl RunOptions {
 
     /// Starts `program`, normally `tart`, in its own process group so that a terminal's Ctrl-C
     /// reaches only `sour`. The parent's copy of the guest socket is closed on return.
-    pub fn spawn(mut self, program: &Path) -> io::Result<Child> {
+    pub fn spawn(mut self, program: &Path) -> io::Result<(Child, Guard)> {
         let socket = self.network.as_raw_fd();
         let mut command = Command::new(program);
         if let Some(output) = self.output.take() {
             command.stdout(output.try_clone()?).stderr(output);
         }
-        command
-            .args(self.args())
-            .stdin(Stdio::null())
-            .process_group(0);
+        command.args(self.args()).stdin(Stdio::null());
+        let watch = watchdog::watch(&mut command, Scope::Group)?;
         let locks: Vec<RawFd> = self.disks.iter().map(|d| d.lock.as_raw_fd()).collect();
         // SAFETY: the closure only calls `dup2` and `fcntl`, which are async-signal-safe, and
         // does not allocate.
@@ -108,7 +107,9 @@ impl RunOptions {
             });
         }
         let _reserved = reserve_network_fd()?;
-        command.spawn()
+        let child = command.spawn()?;
+        let guard = watch.guard(child.id());
+        Ok((child, guard))
     }
 }
 
@@ -192,10 +193,10 @@ mod tests {
         fs::write(&stub, "#!/bin/sh\nprintf frame >&3\n").unwrap();
         fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
 
-        let (host, mut child) = loop {
+        let (host, mut child, _guard) = loop {
             let (options, host) = options();
             match options.spawn(&stub) {
-                Ok(child) => break (host, child),
+                Ok((child, guard)) => break (host, child, guard),
                 // Another test's fork can briefly hold the script open for writing.
                 Err(error) if error.kind() == ErrorKind::ExecutableFileBusy => {}
                 Err(error) => panic!("{error}"),
@@ -249,13 +250,13 @@ mod tests {
         let path = dir.path().join("lock");
         let open = || File::create(&path).unwrap();
 
-        let mut child = loop {
+        let (mut child, _guard) = loop {
             let (mut options, _host) = options();
             let lock = open();
             lock.lock().unwrap();
             options.disks = vec![disk("image", false, lock)];
             match options.spawn(&stub) {
-                Ok(child) => break child,
+                Ok(started) => break started,
                 Err(error) if error.kind() == ErrorKind::ExecutableFileBusy => {}
                 Err(error) => panic!("{error}"),
             }

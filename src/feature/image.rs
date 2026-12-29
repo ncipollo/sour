@@ -13,6 +13,7 @@ use std::env;
 use std::process::Command;
 
 use crate::feature::doctor::{self, Context};
+use crate::feature::interrupt;
 
 pub use boot::boot;
 pub use ca::ensure_ca;
@@ -86,13 +87,13 @@ impl BuildOptions {
 pub fn build(context: &Context, options: &BuildOptions) -> Result<(), ImageError> {
     doctor::require_for_image_build(context)?;
     let sour = env::current_exe().map_err(ImageError::Start)?;
-    let status = Command::new("bash")
+    let mut script = Command::new("bash");
+    script
         // Passed as an argument, so the script's standard input stays the user's.
         .args(["-c", SCRIPT, "build-image.sh"])
         .args(options.script_args())
-        .env("SOUR_BIN", sour)
-        .status()
-        .map_err(ImageError::Start)?;
+        .env("SOUR_BIN", sour);
+    let status = interrupt::run_script(&mut script).map_err(ImageError::Start)?;
     if status.success() {
         Ok(())
     } else {

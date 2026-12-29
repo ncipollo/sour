@@ -12,6 +12,7 @@ use std::process::Command;
 use crate::feature::command::CommandRunner;
 use crate::feature::doctor::{self, Context, DEFAULT_IMAGE};
 use crate::feature::image::{self, BuildOptions};
+use crate::feature::interrupt;
 use crate::feature::prompt;
 use crate::feature::vm::tart;
 
@@ -35,10 +36,9 @@ pub fn run(context: &Context) -> Result<(), SetupError> {
 }
 
 fn install_tools() -> Result<(), SetupError> {
-    let status = Command::new("bash")
-        .args(["-c", SCRIPT, "setup.sh"])
-        .status()
-        .map_err(SetupError::Start)?;
+    let mut script = Command::new("bash");
+    script.args(["-c", SCRIPT, "setup.sh"]);
+    let status = interrupt::run_script(&mut script).map_err(SetupError::Start)?;
     if status.success() {
         Ok(())
     } else {

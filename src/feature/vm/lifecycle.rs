@@ -190,7 +190,7 @@ mod tests {
         let (host, guest) = UnixDatagram::pair().unwrap();
         let mut options = RunOptions::new(vm.name().clone(), guest);
         options.display = Display::Headless;
-        let mut child = options.spawn(Path::new(TART)).unwrap();
+        let (mut child, _guard) = options.spawn(Path::new(TART)).unwrap();
         host.set_read_timeout(Some(Duration::from_secs(120)))
             .unwrap();
         let mut frame = [0; 2048];

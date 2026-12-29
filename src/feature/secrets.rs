@@ -9,6 +9,7 @@ use std::process::Stdio;
 use tokio::process::Command;
 
 use crate::feature::policy::{Injection, Part, Source};
+use crate::feature::watchdog::{self, Guard, Scope};
 
 /// A header value. It has no `Display` or `Serialize`, so it cannot be written out by accident.
 #[derive(Clone, PartialEq, Eq)]
@@ -152,15 +153,20 @@ async fn read(source: &Source, variables: &Variables<'_>) -> Result<String, Prob
 /// so Ctrl-C reaches it, and its errors are shown to the user.
 async fn output_of(command: &str) -> Result<String, Problem> {
     let failed = |error: std::io::Error| Problem::Failed(error.to_string());
-    let child = Command::new("/bin/bash")
+    let mut shell = Command::new("/bin/bash");
+    shell
         .args(["-c", command])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(failed)?;
+        .stderr(Stdio::inherit());
+    // If this is cancelled, dropping the guard kills the command and what it started.
+    let watch = watchdog::watch(shell.as_std_mut(), Scope::Tree).map_err(failed)?;
+    let child = shell.spawn().map_err(failed)?;
+    // Declared after `child`, so that it is dropped first.
+    let guard = child.id().map(|id| watch.guard(id));
     let output = child.wait_with_output().await.map_err(failed)?;
+    // A command may leave an agent running behind it, such as `gpg-agent`.
+    guard.into_iter().for_each(Guard::release);
     if !output.status.success() {
         return Err(Problem::Failed(output.status.to_string()));
     }

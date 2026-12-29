@@ -27,8 +27,12 @@ async fn run(name: VmName) -> Result<(), ImageError> {
     let (mut network, link) = VirtualNetwork::start(SocketAddr::from(NO_PROXY))?;
     let mut options = RunOptions::new(name.clone(), link);
     options.display = Display::Headless;
-    let mut child = options.spawn(Path::new(TART)).map_err(ImageError::Start)?;
-    let mut exit = task::spawn_blocking(move || child.wait());
+    let (mut child, guard) = options.spawn(Path::new(TART)).map_err(ImageError::Start)?;
+    let mut exit = task::spawn_blocking(move || {
+        let status = child.wait();
+        guard.release();
+        status
+    });
     tokio::select! {
         status = &mut exit => match status {
             Ok(Ok(status)) if status.success() => Ok(()),

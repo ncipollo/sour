@@ -29,8 +29,8 @@ sour volume delete cache --yes
 File ownership is off on volumes, so the VM's user can use every file on them.
 
 With a writable volume, ending a run with Ctrl-C or `SIGTERM` first shuts the guest down, which can
-take up to a minute, so that it can finish writing. `kill -9` skips this and can lose recent writes;
-the volume stays in use until its VM is stopped.
+take up to a minute, so that it can finish writing. `kill -9` skips this: the VM stops at once,
+recent writes can be lost, and the volume is free again.
 
 ## Safety
 

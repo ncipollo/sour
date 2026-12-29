@@ -2,18 +2,25 @@ use crate::feature::policy::host::Host;
 use crate::feature::policy::{CompiledPolicy, CompiledRule, MatchKind};
 
 impl CompiledPolicy {
-    /// Returns the first rule that allows the destination, or `None` to deny it.
+    /// Returns the first rule that allows the destination, or `None` to deny it. A matching
+    /// `deny` rule beats every `allow` rule.
     ///
     /// `host` is the ASCII host as it appears on the wire.
     pub fn matching_rule(&self, host: &str, port: u16) -> Option<&CompiledRule> {
         let host = Host::parse(host)?;
-        self.allow
-            .iter()
-            .find(|rule| rule.ports.contains(&port) && rule.covers(&host))
+        if self.deny.iter().any(|rule| rule.matches(&host, port)) {
+            return None;
+        }
+        self.allow.iter().find(|rule| rule.matches(&host, port))
     }
 }
 
 impl CompiledRule {
+    fn matches(&self, host: &Host, port: u16) -> bool {
+        let listed = self.ports.as_ref().is_none_or(|p| p.contains(&port));
+        listed && self.covers(host)
+    }
+
     pub(super) fn covers(&self, host: &Host) -> bool {
         match (self.kind, host) {
             (MatchKind::Exact, Host::Name(name)) => *name == self.host,
@@ -69,6 +76,7 @@ mod tests {
     fn matches_the_shared_vectors() {
         fixture!("basic");
         fixture!("inject");
+        fixture!("deny");
     }
 
     #[test]

@@ -34,8 +34,9 @@ fn check(file: &Path, host: Option<&str>) -> Result<(), PolicyError> {
     let compiled = policy::compile(&policy::load(file)?)?;
     let Some(host) = host else {
         println!(
-            "policy is valid ({} allow rules, {} inject rules)",
+            "policy is valid ({} allow rules, {} deny rules, {} inject rules)",
             compiled.allow.len(),
+            compiled.deny.len(),
             compiled.inject.len()
         );
         return Ok(());

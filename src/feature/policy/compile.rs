@@ -5,13 +5,14 @@ use serde::{Deserialize, Serialize};
 use crate::feature::policy::env::check_env;
 use crate::feature::policy::host::Host;
 use crate::feature::policy::inject::compile_injections;
-use crate::feature::policy::{CompiledInjection, Policy, PolicyError, Rule, VERSION};
+use crate::feature::policy::{CompiledInjection, DenyRule, Policy, PolicyError, Rule, VERSION};
 
 /// A validated, normalized policy. Serialized as JSON, it is the contract with proxy backends.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompiledPolicy {
     pub version: i64,
     pub allow: Vec<CompiledRule>,
+    pub deny: Vec<CompiledRule>,
     /// The values are not part of this: see [`crate::feature::secrets`].
     pub inject: Vec<CompiledInjection>,
 }
@@ -22,7 +23,8 @@ pub struct CompiledRule {
     pub kind: MatchKind,
     /// The normalized name or address. For [`MatchKind::Subdomain`], the part after `*.`.
     pub host: String,
-    pub ports: Vec<u16>,
+    /// `None` is every port, which only a `deny` rule may have.
+    pub ports: Option<Vec<u16>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +49,11 @@ pub fn compile(policy: &Policy) -> Result<CompiledPolicy, PolicyError> {
     Ok(CompiledPolicy {
         version: VERSION,
         inject: compile_injections(&policy.inject, &allow)?,
+        deny: policy
+            .deny
+            .iter()
+            .map(compile_deny)
+            .collect::<Result<_, _>>()?,
         allow,
     })
 }
@@ -56,7 +63,17 @@ fn compile_rule(rule: &Rule) -> Result<CompiledRule, PolicyError> {
     Ok(CompiledRule {
         kind,
         host,
-        ports: compile_ports(rule)?,
+        ports: Some(compile_ports(&rule.host, &rule.ports)?),
+    })
+}
+
+fn compile_deny(rule: &DenyRule) -> Result<CompiledRule, PolicyError> {
+    let (kind, host) = compile_host(&rule.host)?;
+    let ports = rule.ports.as_deref();
+    Ok(CompiledRule {
+        kind,
+        host,
+        ports: ports.map(|p| compile_ports(&rule.host, p)).transpose()?,
     })
 }
 
@@ -80,23 +97,23 @@ pub(super) fn compile_host(pattern: &str) -> Result<(MatchKind, String), PolicyE
     }
 }
 
-fn compile_ports(rule: &Rule) -> Result<Vec<u16>, PolicyError> {
-    if rule.ports.is_empty() {
-        return Err(PolicyError::NoPorts(rule.host.clone()));
+fn compile_ports(host: &str, ports: &[i64]) -> Result<Vec<u16>, PolicyError> {
+    if ports.is_empty() {
+        return Err(PolicyError::NoPorts(host.to_owned()));
     }
-    let ports: BTreeSet<u16> =
-        rule.ports
-            .iter()
-            .map(|&port| {
-                u16::try_from(port).ok().filter(|&p| p != 0).ok_or_else(|| {
-                    PolicyError::InvalidPort {
-                        host: rule.host.clone(),
-                        port,
-                    }
+    let compiled: BTreeSet<u16> = ports
+        .iter()
+        .map(|&port| {
+            u16::try_from(port)
+                .ok()
+                .filter(|&p| p != 0)
+                .ok_or_else(|| PolicyError::InvalidPort {
+                    host: host.to_owned(),
+                    port,
                 })
-            })
-            .collect::<Result<_, _>>()?;
-    Ok(ports.into_iter().collect())
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(compiled.into_iter().collect())
 }
 
 #[cfg(test)]
@@ -116,7 +133,7 @@ mod tests {
             [CompiledRule {
                 kind: MatchKind::Subdomain,
                 host: "xn--bcher-kva.example".to_owned(),
-                ports: vec![80, 443],
+                ports: Some(vec![80, 443]),
             }]
         );
     }
@@ -142,5 +159,16 @@ mod tests {
             let message = compile_one(body).unwrap_err().to_string();
             assert!(message.contains(expected), "{body:?}: {message}");
         }
+    }
+
+    #[test]
+    fn a_deny_without_ports_covers_all_of_them() {
+        let compiled = compile(
+            &parse("version = 1\n[[deny]]\nhost = 'a.com'\n[[deny]]\nhost = 'b.com'\nports = [80]")
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(compiled.deny[0].ports, None);
+        assert_eq!(compiled.deny[1].ports, Some(vec![80]));
     }
 }

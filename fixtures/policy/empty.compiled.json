@@ -1,1 +1,1 @@
-{ "version": 1, "allow": [], "inject": [] }
+{ "version": 1, "allow": [], "deny": [], "inject": [] }

@@ -43,6 +43,8 @@ policy host that matched. Bodies, headers and query strings are not logged.
 | `reason` | What to do |
 |---|---|
 | `not in policy` | If the user wants it reachable, add an `[[allow]]` rule for the host and port and start a new run. |
+| `denied by policy` | A `[[deny]]` rule covers it. Adding an `[[allow]]` rule will not help; ask the user. |
+| `resolves to a denied address` | A listed name leads to an address a `[[deny]]` rule covers. |
 | `connection not in policy` | The same: an outbound connection to an unlisted destination. |
 | `resolves to a non-public address` | A listed name leads to a private address. List that address too, if intended. |
 | `CONNECT inside a tunnel` | Not supported: nested proxying. |

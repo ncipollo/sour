@@ -1,0 +1,25 @@
+version = 1
+
+[[allow]]
+host = "*.google.com"
+ports = [80, 443]
+
+[[allow]]
+host = "example.com"
+ports = [80, 443]
+
+[[allow]]
+host = "203.0.113.7"
+
+[[deny]]
+host = "mail.google.com"
+
+[[deny]]
+host = "*.Internal.google.com."
+
+[[deny]]
+host = "example.com"
+ports = [80]
+
+[[deny]]
+host = "203.0.113.7"

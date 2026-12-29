@@ -19,6 +19,9 @@ from datetime import datetime, timezone
 from mitmproxy import ctx, http
 
 BLOCKED = "sour: blocked by network policy"
+DENIED = "denied by policy"
+RESOLVES_DENIED = "resolves to a denied address"
+RESOLVES_PRIVATE = "resolves to a non-public address"
 DEFAULT_PORTS = {"http": 80, "https": 443}
 LABEL = re.compile(r"[a-z0-9_-]{1,63}")
 NAT64 = ipaddress.ip_network("64:ff9b::/96")
@@ -29,7 +32,11 @@ ECHO_METHODS = {"CONNECT", "TRACE", "TRACK"}
 
 
 class BlockedAddress(OSError):
-    pass
+    """A name led to an address that may not be contacted."""
+
+    def __init__(self, reason):
+        super().__init__(f"{BLOCKED}: the name {reason}")
+        self.reason = reason
 
 
 def parse_host(host):
@@ -53,16 +60,30 @@ def parse_host(host):
         return None
 
 
-def is_public(address):
-    address = ipaddress.ip_address(address)
+def embedded_ipv4(address):
+    """The IPv4 address that an IPv6 address stands for, or the address itself."""
     if address.version == 6:
         if address.ipv4_mapped:
-            address = address.ipv4_mapped
-        elif address in NAT64:
-            address = ipaddress.IPv4Address(address.packed[-4:])
-        elif address.is_site_local:
-            return False
+            return address.ipv4_mapped
+        if address in NAT64:
+            return ipaddress.IPv4Address(address.packed[-4:])
+    return address
+
+
+def is_public(address):
+    address = embedded_ipv4(ipaddress.ip_address(address))
+    if address.version == 6 and address.is_site_local:
+        return False
     return address.is_global and not address.is_multicast
+
+
+def covers(rule, host, port):
+    kind, rule_host, ports = rule
+    if ports is not None and port not in ports:
+        return False
+    if kind == "subdomain":
+        return isinstance(host, str) and host.endswith("." + rule_host)
+    return host == rule_host
 
 
 class Policy:
@@ -70,22 +91,26 @@ class Policy:
 
     def __init__(self, data):
         document = json.loads(data)
-        if set(document) != {"version", "allow", "inject"} or type(document["version"]) is not int:
+        if set(document) != {"version", "allow", "deny", "inject"} or type(document["version"]) is not int:
             raise ValueError("not a compiled policy")
         if document["version"] != 1:
             raise ValueError("unsupported policy version")
         self.rules = [self._rule(rule) for rule in document["allow"]]
+        self.denials = [self._rule(rule, any_port=True) for rule in document["deny"]]
         self.injections = [self._injection(rule) for rule in document["inject"]]
 
     @staticmethod
-    def _rule(rule):
+    def _rule(rule, any_port=False):
         if set(rule) != {"match", "host", "ports"}:
             raise ValueError("unexpected keys in a rule")
         kind, host, ports = rule["match"], parse_host(rule["host"]), rule["ports"]
         expected = {"exact": str, "subdomain": str, "ip": ipaddress._BaseAddress}
         if not isinstance(host, expected[kind]):
             raise ValueError("invalid host in a rule")
-        if not ports or not all(type(p) is int and 0 < p < 65536 for p in ports):
+        every_port = any_port and ports is None
+        if not every_port and (
+            not ports or not all(type(p) is int and 0 < p < 65536 for p in ports)
+        ):
             raise ValueError("invalid ports in a rule")
         return kind, host, ports
 
@@ -101,21 +126,31 @@ class Policy:
     def match(self, host, port):
         """Returns the rule that allows the destination, as text, or None to deny it."""
         host = parse_host(host)
-        if host is None:
+        if host is None or self.denies(host, port):
             return None
-        for kind, rule_host, ports in self.rules:
-            if port not in ports:
-                continue
-            if kind == "subdomain":
-                if isinstance(host, str) and host.endswith("." + rule_host):
-                    return "*." + rule_host
-            elif host == rule_host:
-                return str(rule_host)
+        for rule in self.rules:
+            if covers(rule, host, port):
+                kind, rule_host, _ = rule
+                return f"*.{rule_host}" if kind == "subdomain" else str(rule_host)
         return None
 
-    def may_connect(self, address, port):
-        """Whether a resolved address may be contacted: public, or listed itself."""
-        return is_public(address) or self.match(address, port) is not None
+    def denies(self, host, port):
+        """Whether a `deny` rule covers a parsed host."""
+        return any(covers(rule, host, port) for rule in self.denials)
+
+    def refusal(self, host, port):
+        """Why a destination that `match` rejected is not allowed."""
+        return DENIED if self.denies(parse_host(host), port) else "not in policy"
+
+    def address_refusal(self, address, port):
+        """Why a resolved address may not be contacted, or None: it must not be denied, and be
+        public or listed itself."""
+        parsed = ipaddress.ip_address(address)
+        if any(self.denies(a, port) for a in (parsed, embedded_ipv4(parsed))):
+            return RESOLVES_DENIED
+        if is_public(address) or self.match(address, port) is not None:
+            return None
+        return RESOLVES_PRIVATE
 
 
 def read_values(stream, count):
@@ -248,8 +283,10 @@ class SourPolicy:
 
         async def guarded(host, port, **options):
             results = await resolve(host, port, **options)
-            if not all(self.policy.may_connect(r[4][0], port) for r in results):
-                raise BlockedAddress(f"{BLOCKED}: the name resolves to a non-public address")
+            for result in results:
+                reason = self.policy.address_refusal(result[4][0], port)
+                if reason:
+                    raise BlockedAddress(reason)
             return results
 
         loop.getaddrinfo = guarded
@@ -281,7 +318,7 @@ class SourPolicy:
         host, port = wire_host(request.host), request.port
         rule = self.policy and self.policy.match(host, port)
         if not rule:
-            return "not in policy", None
+            return (self.policy.refusal(host, port) if self.policy else "not in policy"), None
         tunnel = self.tunnels.get(flow.client_conn.id)
         if request.method == "CONNECT":
             return ("CONNECT inside a tunnel" if tunnel else None), rule
@@ -317,8 +354,8 @@ class SourPolicy:
             # Only now that the name is allowed may it be looked up.
             try:
                 await asyncio.get_running_loop().getaddrinfo(flow.request.host, flow.request.port)
-            except BlockedAddress:
-                reason = "resolves to a non-public address"
+            except BlockedAddress as blocked:
+                reason = blocked.reason
             except OSError:
                 pass  # Connecting will fail and report it.
         if reason is None:
@@ -387,13 +424,17 @@ class SourPolicy:
         host, port = data.server.address[:2]
         if not (self.policy and self.policy.match(wire_host(host), port)):
             data.server.error = BLOCKED
-            self.log("deny", host=host, port=port, reason="connection not in policy")
+            denied = self.policy and self.policy.denies(parse_host(wire_host(host)), port)
+            reason = DENIED if denied else "connection not in policy"
+            self.log("deny", host=host, port=port, reason=reason)
 
     @fail_closed
     def server_connect_error(self, data):
-        if "non-public address" in (data.server.error or ""):
-            host, port = data.server.address[:2]
-            self.log("deny", host=host, port=port, reason="resolves to a non-public address")
+        error = data.server.error or ""
+        for reason in (RESOLVES_DENIED, RESOLVES_PRIVATE):
+            if reason in error:
+                host, port = data.server.address[:2]
+                self.log("deny", host=host, port=port, reason=reason)
 
     @fail_closed
     def tls_clienthello(self, data):

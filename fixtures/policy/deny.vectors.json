@@ -1,0 +1,14 @@
+[
+  { "host": "www.google.com", "port": 443, "allowed": true },
+  { "host": "mail.google.com", "port": 443, "allowed": false },
+  { "host": "MAIL.Google.com.", "port": 443, "allowed": false },
+  { "host": "mail.google.com", "port": 80, "allowed": false },
+  { "host": "mail.google.com", "port": 8443, "allowed": false },
+  { "host": "a.mail.google.com", "port": 443, "allowed": true },
+  { "host": "internal.google.com", "port": 443, "allowed": true },
+  { "host": "db.internal.google.com", "port": 443, "allowed": false },
+  { "host": "db.internal.google.com", "port": 80, "allowed": false },
+  { "host": "example.com", "port": 443, "allowed": true },
+  { "host": "example.com", "port": 80, "allowed": false },
+  { "host": "203.0.113.7", "port": 443, "allowed": false }
+]

@@ -12,12 +12,12 @@ use tokio::task;
 use tokio::time;
 
 use crate::feature::command::CommandRunner;
+use crate::feature::machine::{Machine, Network, Vm};
 use crate::feature::proxy::mitmdump::any_loopback_port;
 use crate::feature::proxy::{Proxy, ProxyConfig, ProxyHandle};
 use crate::feature::run::RunError;
 use crate::feature::run::guest_env;
 use crate::feature::run::guest_volumes;
-use crate::feature::run::machine::{Machine, Network, Vm};
 use crate::feature::run::plan::Plan;
 use crate::feature::run::save;
 use crate::feature::vm::{Disk, RunOptions, Vms};

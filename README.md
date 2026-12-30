@@ -194,8 +194,44 @@ license does not allow redistributing it.
 | `--os <version>` | `golden-gate` | [macOS version](docs/image.md#macos-versions): `sonoma`, `sequoia`, `tahoe` or `golden-gate`. Only `golden-gate` is tested. |
 | `--name <name>` | `sour-golden-<flavor>` | Name of the local image. For another version, `sour-golden-<os>-<flavor>`. |
 | `--yes` | off | Replace an existing image without asking. |
+| `--file <file>` | none | Build from an [image definition](#image-definitions). Not with `--flavor`, `--os` or `--name`. |
 
 Exit status is 0 on success, 1 on failure and 2 for bad arguments.
+
+#### Image definitions
+
+A file can say what to install, so that nothing has to be installed by hand:
+
+```toml
+version = 1
+name = "sour-golden-dev"
+flavor = "base"                 # or "xcode"
+os = "golden-gate"
+packages = ["jq", "ripgrep"]    # Homebrew formulae or casks
+scripts = ["setup.sh"]          # relative to this file, run in order
+
+[[allow]]                       # applies only while building
+host = "formulae.brew.sh"
+
+[[allow]]
+host = "ghcr.io"
+
+[[allow]]
+host = "pkg-containers.githubusercontent.com"
+```
+
+```sh
+sour image build --file image.toml
+sour run --image sour-golden-dev --policy policy.toml
+```
+
+The image is provisioned offline as usual, then booted again behind the proxy, where `brew install`
+and each script run as `admin`. Only what the file's `allow` and `deny` rules permit can be reached,
+and nothing can be [injected](#keeping-api-keys-out-of-the-vm), so private repositories do not work.
+If a step fails, the existing image stays as it was. See [docs/image.md](docs/image.md#image-definitions).
+
+**A definition's scripts decide what every later run of the image starts with.** Read one you did
+not write before building it.
 
 ### `sour setup`
 

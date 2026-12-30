@@ -19,6 +19,7 @@ sour image build --os tahoe </dev/null       # sour-golden-tahoe-base, macOS 26
 | `--os <version>` | `golden-gate` | macOS version of the upstream image. |
 | `--name <name>` | `sour-golden-<flavor>` | Name of the local image. For another version, `sour-golden-<os>-<flavor>`. |
 | `--yes` | off | Replace an existing image without asking. |
+| `--file <file>` | none | Build from an image definition (below). Not with `--flavor`, `--os` or `--name`. |
 
 | `--os` | macOS | Download: `base` / `xcode` | Free space needed: `base` / `xcode` | Tested |
 |---|---|---|---|---|
@@ -40,6 +41,45 @@ An already downloaded upstream image needs only 10 GB free. No window opens.
 
 Success ends with `Built <name>.` and the path of the password file. Check with `sour doctor`. For an
 image other than `sour-golden-base`, pass `--image <name>` to `sour doctor` and `sour run`.
+
+## Installing programs: an image definition
+
+`sour image build --file image.toml </dev/null` builds the image and then installs into it.
+
+```toml
+version = 1
+name = "sour-golden-dev"
+flavor = "base"                 # or "xcode"
+os = "golden-gate"
+packages = ["jq", "ripgrep"]    # Homebrew formulae or casks
+scripts = ["setup.sh"]          # relative to this file, run in order
+
+[[allow]]                       # applies only while building
+host = "formulae.brew.sh"
+
+[[allow]]
+host = "ghcr.io"
+
+[[allow]]
+host = "pkg-containers.githubusercontent.com"
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `version` | required | `1`. |
+| `name` | required | The local image name. |
+| `flavor`, `os` | `base`, `golden-gate` | As the flags. |
+| `packages` | none | Installed first, with one `brew install`. Automatic `brew update` is off. |
+| `scripts` | none | Files run in order as `admin` in its home, with `sudo -n` and the proxy variables. `bash` unless there is a `#!` line. |
+| `[[allow]]`, `[[deny]]` | none | What may be reached while installing, as in a policy (`sour info policy`). |
+
+- There is no `[[inject]]`, `[env]` or `include`, so private repositories do not work.
+- Everything not allowed is denied. After a failure, find the `deny` lines in the `requests.jsonl`
+  whose path is printed (`sour info logs`), and ask the user before adding a destination.
+- A failed step deletes the half-built image and keeps the old one.
+- Scripts must not wait for input: standard input is empty.
+- Use the image with `sour run --image <name> --policy policy.toml`. The run has its own policy.
+- Read a definition you did not write: its scripts decide what later runs start with.
 
 ## Storing images elsewhere
 
@@ -64,7 +104,8 @@ connect it; `sour` never falls back to the default by itself.
 - Every network service uses the HTTP and HTTPS proxy `198.18.0.1:8080`.
 - Shells get `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and CA bundle variables from `/etc/sour/env.sh`.
 
-The VM has no network access while it is provisioned.
+The VM has no network access while it is provisioned. An image definition installs afterwards, in
+a second boot behind the proxy.
 
 ## Problems
 

@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Subcommand, ValueEnum};
@@ -32,6 +32,10 @@ enum ImageCommand {
         /// Replace an existing image without asking.
         #[arg(long)]
         yes: bool,
+        /// A file describing the image: its name, flavor, packages, setup scripts and what they
+        /// may reach.
+        #[arg(long, conflicts_with_all = ["flavor", "os", "name"])]
+        file: Option<PathBuf>,
     },
     /// Used by the build script: create the proxy CA and print the certificate's path.
     #[command(hide = true)]
@@ -39,6 +43,13 @@ enum ImageCommand {
     /// Used by the build script: run a VM with no network access until it shuts down.
     #[command(hide = true)]
     Boot { name: String },
+    /// Used by the build script: apply an image definition to a VM, behind the proxy.
+    #[command(hide = true)]
+    Install {
+        name: String,
+        #[arg(long)]
+        file: PathBuf,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -82,14 +93,17 @@ pub fn run(args: ImageArgs) -> ExitCode {
             os,
             name,
             yes,
+            file,
         } => report(build(BuildOptions {
             flavor: flavor.into(),
             os: os.into(),
             name,
             assume_yes: yes,
+            definition: file,
         })),
         ImageCommand::EnsureCa => report(image::ensure_ca().map(|path| print_path(&path))),
         ImageCommand::Boot { name } => report(image::boot(&name)),
+        ImageCommand::Install { name, file } => report(image::install(&name, &file)),
     }
 }
 

@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use super::*;
+use crate::feature::image::definition;
 use crate::feature::policy;
 
 /// The contents of every ```` ```toml ```` block on a page.
@@ -44,6 +45,12 @@ fn directory_lists_every_topic() {
 fn example_policies_compile() {
     for t in TOPICS {
         for block in toml_blocks(t.page) {
+            // An image definition has rules of its own, but is not a policy.
+            if block.contains("packages = ") {
+                let parsed = definition::parse(&block, &|_| Ok(String::new()));
+                assert!(parsed.is_ok(), "{}: {:?}\n{block}", t.name, parsed.err());
+                continue;
+            }
             let compiled = policy::parse(&block).and_then(|mut source| {
                 // The files a page's example includes exist only in its prose.
                 source.include.clear();

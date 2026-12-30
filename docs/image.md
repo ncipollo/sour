@@ -35,6 +35,39 @@ sour doctor --image sour-golden-tahoe-base
 sour run --image sour-golden-tahoe-base --policy policy.toml
 ```
 
+## Image definitions
+
+`sour image build --file image.toml` installs what the file lists. The keys are documented by
+`sour info image` ([the page](../src/feature/info/image.md)).
+
+```toml
+version = 1
+name = "sour-golden-dev"
+flavor = "base"                 # or "xcode"
+os = "golden-gate"
+packages = ["jq", "ripgrep"]    # Homebrew formulae or casks
+scripts = ["setup.sh"]          # relative to this file, run in order
+
+[[allow]]                       # applies only while building
+host = "formulae.brew.sh"
+
+[[allow]]
+host = "ghcr.io"
+
+[[allow]]
+host = "pkg-containers.githubusercontent.com"
+```
+
+The order is:
+
+1. The file is checked and its scripts read, before anything is downloaded.
+2. The usual build provisions the VM with no network.
+3. The script calls the hidden `sour image install`, which starts the proxy with the file's rules,
+   boots the VM headless on `sour`'s network and runs each step with `tart exec`.
+4. The guest is shut down, and only then does the VM take the image's name.
+
+The request log, `mitmdump.log` and `tart.log` are in a `runs/<time>-image-build/` folder.
+
 ## Storing images elsewhere
 
 `sour storage set <directory>` saves a location in `~/Library/Application Support/sour/config.toml`.
@@ -67,7 +100,8 @@ SOUR_BIN=target/release/sour scripts/build-image.sh --flavor base --os golden-ga
 ```
 
 The VM boots on `sour`'s virtual network with no proxy behind it, so it has no
-network access while it is provisioned. Everything is done through `tart exec`.
+network access while it is provisioned. Only an [image definition](#image-definitions) adds a second
+boot with a proxy. Everything is done through `tart exec`.
 
 ## What it changes
 

@@ -8,10 +8,10 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 
 use crate::feature::command::{CommandError, CommandOutput, CommandRunner};
+use crate::feature::machine::{Machine, Network, Vm};
 use crate::feature::network::NetworkError;
 use crate::feature::proxy::fake::{FakeHandle, FakeProxy};
 use crate::feature::proxy::{Proxy, ProxyConfig, ProxyError, ProxyHandle};
-use crate::feature::run::machine::{Machine, Network, Vm};
 use crate::feature::run::save::GUEST_STOPPED;
 use crate::feature::secrets::Secret;
 use crate::feature::vm::{RunOptions, VmName};
@@ -336,6 +336,10 @@ impl Machine for &TestMachine {
             Fail::ApplyHangs => std::future::pending().await,
             _ => Ok(()),
         }
+    }
+
+    async fn execute(&self, _name: &VmName, _script: &str) -> Result<(), String> {
+        Ok(())
     }
 
     async fn shut_down(&self, _name: &VmName) -> Result<(), String> {

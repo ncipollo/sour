@@ -356,6 +356,8 @@ command runs.
 Requests to HTTPS hosts that the policy does not list are recorded with their method and path
 and still refused.
 
+To work out what a VM needs and turn it into policy rules, see `sour info discover`.
+
 Ask without writing SQL:
 
 ```sh

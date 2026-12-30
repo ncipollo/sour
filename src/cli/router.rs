@@ -11,7 +11,7 @@ use crate::cli::run::{self, RunArgs};
 use crate::cli::setup;
 use crate::cli::storage::{self, StorageArgs};
 use crate::cli::volume::{self, VolumeArgs};
-use crate::feature::data_dir::data_dir;
+use crate::feature::data_dir::{self, Migration, data_dir};
 use crate::feature::storage as locations;
 
 #[derive(Parser)]
@@ -48,6 +48,14 @@ pub fn run() -> ExitCode {
 }
 
 fn route(cli: Cli) -> ExitCode {
+    match data_dir::migrate() {
+        Ok(Migration::BothExist(old)) => eprintln!(
+            "sour: ignoring {}, because ~/.sour exists; move anything you need from it",
+            old.display()
+        ),
+        Ok(_) => {}
+        Err(error) => return report(Err::<(), _>(error)),
+    }
     if cli.command.uses_storage() {
         // SAFETY: nothing has started a thread yet.
         let activated = unsafe { locations::activate(data_dir().as_deref()) };

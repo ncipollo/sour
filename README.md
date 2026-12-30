@@ -331,8 +331,9 @@ read them, so use [injection](#keeping-api-keys-out-of-the-vm) for real keys. Se
 
 ## Logs
 
-Each run has a folder in `~/Library/Application Support/sour/runs/`, named by its start time (UTC)
+Each run has a folder in `~/.sour/runs/`, named by its start time (UTC)
 and run id. It stays after the VM is deleted, and nothing deletes it automatically.
+An install from before sour used `~/.sour` is moved there the first time any command runs.
 
 `requests.jsonl` holds one JSON object per line:
 

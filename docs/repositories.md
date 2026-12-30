@@ -26,7 +26,7 @@ Both paths are relative to the root and lead to files in the usual formats.
 
 ## Cache and refresh
 
-Repositories are cached in `~/Library/Application Support/sour/repos/` and refreshed each time they
+Repositories are cached in `~/.sour/repos/` and refreshed each time they
 are used. If the refresh fails, the command fails, because an old copy may allow more than the
 current one; `--offline` uses the cached copy on purpose. Nothing is ever prompted for: set up
 access to private repositories with `gh auth login`, an `ssh` agent or a `git` credential helper.

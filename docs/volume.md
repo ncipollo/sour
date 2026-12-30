@@ -12,7 +12,7 @@ Each volume is an ASIF image with one APFS volume, made by `diskutil image creat
 attached with `tart run --disk`. Creating one needs no root.
 
 ```
-~/Library/Application Support/sour/volumes/
+~/.sour/volumes/
   cache.asif   the image
   cache.size   the size asked for, so that listing need not read the image
   cache.lock   held while something is using the volume

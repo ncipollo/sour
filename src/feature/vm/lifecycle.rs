@@ -38,6 +38,36 @@ impl<'a> Vms<'a> {
         self.delete(vm).or_else(|error| stopped.and(Err(error)))
     }
 
+    /// Whether there is a local VM or image of this name.
+    pub fn exists(&self, name: &VmName) -> Result<bool, TartError> {
+        Ok(tart::list(self.runner)?
+            .iter()
+            .any(|vm| vm.is_local() && vm.name == name.as_str()))
+    }
+
+    /// Gives a stopped throwaway VM the name of an image, replacing the image of that name. The old
+    /// one is set aside until then, so that a failure leaves it as it was. Returns its name if it
+    /// could not be deleted afterwards.
+    pub fn promote(&self, vm: &ThrowawayName, image: &VmName) -> Result<Option<VmName>, TartError> {
+        if !self.exists(image)? {
+            self.rename(vm.name(), image)?;
+            return Ok(None);
+        }
+        let aside = VmName(format!("{}-replaced", image.as_str()));
+        self.rename(image, &aside)?;
+        if let Err(error) = self.rename(vm.name(), image) {
+            // The first failure is the one to report.
+            let _ = self.rename(&aside, image);
+            return Err(error);
+        }
+        let deleted = self.tart(&["delete", aside.as_str()]);
+        Ok(deleted.is_err().then_some(aside))
+    }
+
+    fn rename(&self, from: &VmName, to: &VmName) -> Result<(), TartError> {
+        self.tart(&["rename", from.as_str(), to.as_str()])
+    }
+
     /// The guest's address, asked of the guest agent: `tart`'s other ways of finding it read the
     /// host's networking, which a `--net-fd` VM is not part of.
     pub fn ip(&self, name: &VmName) -> Result<String, TartError> {
@@ -150,6 +180,53 @@ mod tests {
             runner.calls(),
             [format!("tart stop {NAME}"), format!("tart delete {NAME}")]
         );
+    }
+
+    fn golden() -> VmName {
+        VmName::new("gold").unwrap()
+    }
+
+    fn images(names: &[&str]) -> FakeRunner {
+        let vms: Vec<String> = names.iter().map(|name| entry(name, false)).collect();
+        FakeRunner::default().succeeds(LIST, &format!("[{}]", vms.join(",")))
+    }
+
+    #[test]
+    fn promoting_sets_the_old_image_aside_until_the_vm_has_its_name() {
+        let runner = images(&["gold"])
+            .succeeds("tart rename gold gold-replaced", "")
+            .succeeds(&format!("tart rename {NAME} gold"), "")
+            .succeeds("tart delete gold-replaced", "");
+        let left = Vms::new(&runner).promote(&throwaway(), &golden()).unwrap();
+        assert_eq!(left, None);
+        assert_eq!(
+            runner.calls()[1..],
+            [
+                "tart rename gold gold-replaced".to_owned(),
+                format!("tart rename {NAME} gold"),
+                "tart delete gold-replaced".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_failed_promotion_puts_the_old_image_back() {
+        let runner = images(&["gold"])
+            .succeeds("tart rename gold gold-replaced", "")
+            .fails(&format!("tart rename {NAME} gold"), "nope")
+            .succeeds("tart rename gold-replaced gold", "");
+        assert!(Vms::new(&runner).promote(&throwaway(), &golden()).is_err());
+        assert_eq!(
+            runner.calls().last().map(String::as_str),
+            Some("tart rename gold-replaced gold")
+        );
+    }
+
+    #[test]
+    fn a_new_image_only_needs_the_rename() {
+        let runner = images(&[]).succeeds(&format!("tart rename {NAME} gold"), "");
+        Vms::new(&runner).promote(&throwaway(), &golden()).unwrap();
+        assert_eq!(runner.calls().len(), 2);
     }
 
     #[test]

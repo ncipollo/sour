@@ -130,6 +130,7 @@ GITHUB_TOKEN = "placeholder"
 - The proxy and CA bundle variables that `sour` sets cannot be replaced.
 - They are set before `sour: VM ready`, in shells started from then on. Run commands as
   `tart exec <vm> zsh -c '...'`. If they cannot be set, the run stops.
+- With `--save` or `--save-as` they are held in memory, not saved in the image (`sour info run`).
 
 ## Matching
 

@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::feature::doctor::{self, Context};
 use crate::feature::policy::{self, CompiledPolicy};
+use crate::feature::run::save::Save;
 use crate::feature::run::{Env, RunError, RunRequest};
 use crate::feature::secrets::{self, Secret};
 use crate::feature::storage;
@@ -27,6 +28,7 @@ pub(super) struct Plan {
     pub vm: ThrowawayName,
     pub display: Display,
     pub keep_vm: bool,
+    pub save: Option<Save>,
     pub data_dir: PathBuf,
     /// Holds this run's logs. It outlives the VM.
     pub run_dir: PathBuf,
@@ -45,6 +47,11 @@ impl Plan {
         })?;
         let data_dir = env.data_dir.clone().ok_or(RunError::NoHome)?;
         handle_leftovers(&Vms::new(env.runner), request.remove_leftovers)?;
+        let image = VmName::new(&request.image)?;
+        let save = request.save.as_ref();
+        let save = save
+            .map(|to| Save::prepare(&Vms::new(env.runner), to, &image))
+            .transpose()?;
         let source = policy::load(&request.policy)?;
         let policy = policy::compile(&source)?;
         // Like the secrets, before anything is created.
@@ -58,7 +65,8 @@ impl Plan {
             policy,
             injected,
             env: source.env,
-            image: VmName::new(&request.image)?,
+            image,
+            save,
             display: if request.headless {
                 Display::Headless
             } else {

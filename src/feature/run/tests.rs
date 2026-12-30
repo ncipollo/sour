@@ -1,6 +1,7 @@
 //! The run flow against a fake proxy, command runner and machine, which all write to one journal.
 
 mod fakes;
+mod save;
 
 use std::fs;
 use std::time::Duration;
@@ -41,6 +42,7 @@ impl Fixture {
                 headless: true,
                 keep_vm: false,
                 remove_leftovers: false,
+                save: None,
             },
             journal,
             dir,

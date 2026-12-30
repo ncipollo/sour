@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::io;
+use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::os::unix::net::UnixDatagram;
 use std::rc::Rc;
@@ -12,6 +12,7 @@ use crate::feature::network::NetworkError;
 use crate::feature::proxy::fake::{FakeHandle, FakeProxy};
 use crate::feature::proxy::{Proxy, ProxyConfig, ProxyError, ProxyHandle};
 use crate::feature::run::machine::{Machine, Network, Vm};
+use crate::feature::run::save::GUEST_STOPPED;
 use crate::feature::secrets::Secret;
 use crate::feature::vm::{RunOptions, VmName};
 
@@ -212,6 +213,8 @@ pub(super) struct TestMachine {
     broken: watch::Sender<bool>,
     /// Whether the guest answers. It does not unless told to.
     ready: watch::Sender<bool>,
+    /// What `tart run` prints.
+    console: RefCell<String>,
     /// The scripts run in the guest.
     scripts: RefCell<Vec<String>>,
     /// Keeps the guest ends open for as long as a real `tart` would.
@@ -226,6 +229,7 @@ impl TestMachine {
             shutdown: watch::Sender::new(fail == Fail::VmExit),
             broken: watch::Sender::new(false),
             ready: watch::Sender::new(false),
+            console: RefCell::new(GUEST_STOPPED.to_owned()),
             scripts: RefCell::default(),
             links: Rc::default(),
         }
@@ -233,6 +237,11 @@ impl TestMachine {
 
     pub(super) fn shut_down(&self) {
         self.shutdown.send_replace(true);
+    }
+
+    /// Makes `tart run` print what it does when the host stops the VM, not the guest.
+    pub(super) fn stops_from_the_host(&self) {
+        self.console.replace("Stopping VM...".to_owned());
     }
 
     pub(super) fn scripts(&self) -> Vec<String> {
@@ -293,11 +302,14 @@ impl Machine for &TestMachine {
         Ok((TestNetwork(self.broken.subscribe()), guest))
     }
 
-    fn boot(&self, _options: RunOptions) -> io::Result<TestVm> {
+    fn boot(&self, options: RunOptions) -> io::Result<TestVm> {
         if self.fail == Fail::Spawn {
             return Err(io::Error::other("scripted failure"));
         }
         self.journal.add("tart run");
+        if let Some(mut log) = options.output {
+            writeln!(log, "{}", self.console.borrow())?;
+        }
         Ok(TestVm {
             exit: self.shutdown.subscribe(),
             journal: self.journal.clone(),

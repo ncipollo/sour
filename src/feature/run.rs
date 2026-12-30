@@ -1,6 +1,6 @@
 //! One disposable VM whose only way out is the policy proxy.
 //!
-//! The order is fixed: checks, policy, volumes, proxy, clone, network and VM, wait, teardown. The VM is not
+//! The order is fixed: checks, policy, volumes, proxy, clone, network and VM, wait, save if asked, teardown. The VM is not
 //! created until the proxy reports that it is enforcing the policy, and if the proxy or the network
 //! fails the VM is stopped. Teardown runs on every way out.
 
@@ -9,6 +9,7 @@ mod guest_env;
 mod guest_volumes;
 mod machine;
 mod plan;
+mod save;
 mod session;
 mod signals;
 #[cfg(test)]
@@ -45,6 +46,17 @@ pub struct RunRequest {
     pub keep_vm: bool,
     /// Delete VMs that crashed runs left behind, rather than only listing them.
     pub remove_leftovers: bool,
+    /// Keep what the run did in an image. Without it the VM is thrown away.
+    pub save: Option<SaveRequest>,
+}
+
+/// Which image a run is saved to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SaveRequest {
+    /// The one the run started from.
+    Source,
+    /// A new one.
+    New(String),
 }
 
 /// The things a run acts on.
@@ -105,6 +117,7 @@ async fn execute<P: Proxy, M: Machine>(
         () = signals.received() => Err(RunError::Interrupted),
         outcome = session.supervise(&env.proxy, &env.machine) => outcome,
     };
+    let outcome = outcome.and_then(|()| session.save());
     let cleanup = session.teardown(&env.machine).await;
     outcome.and(cleanup)
 }

@@ -244,7 +244,8 @@ Exit status is 0 on success, including when you decline the image, and 1 on fail
 
 ### `sour doctor`
 
-Checks the host, Tart, mitmproxy, the golden image, the proxy CA and the number of running VMs.
+Checks the host, Tart, mitmproxy, the golden image, the proxy CA, the number of running VMs and
+`git`, which only [shared configuration](docs/repositories.md) needs.
 Exit status is 1 if a required check fails.
 
 | Flag | Default | Meaning |

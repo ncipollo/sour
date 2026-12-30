@@ -33,6 +33,7 @@ pub fn check_all(context: &Context) -> Vec<CheckResult> {
         image::golden_image(context.runner, &context.image),
         ca::check(context.data_dir.as_deref()),
         image::running_vms(context.runner),
+        tools::git(context.runner),
     ]
 }
 

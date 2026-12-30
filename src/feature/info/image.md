@@ -20,6 +20,7 @@ sour image build --os tahoe </dev/null       # sour-golden-tahoe-base, macOS 26
 | `--name <name>` | `sour-golden-<flavor>` | Name of the local image. For another version, `sour-golden-<os>-<flavor>`. |
 | `--yes` | off | Replace an existing image without asking. |
 | `--file <file>` | none | Build from an image definition (below). Not with `--flavor`, `--os` or `--name`. |
+| `--offline` | off | With `--file`: use the cached copy of a repository the definition extends. |
 
 | `--os` | macOS | Download: `base` / `xcode` | Free space needed: `base` / `xcode` | Tested |
 |---|---|---|---|---|
@@ -67,7 +68,8 @@ host = "pkg-containers.githubusercontent.com"
 | Key | Default | Meaning |
 |---|---|---|
 | `version` | required | `1`. |
-| `name` | required | The local image name. |
+| `extends` | none | A repository whose definition this one builds on, below. |
+| `name` | required | The local image name. May come from the extended definition. |
 | `flavor`, `os` | `base`, `golden-gate` | As the flags. |
 | `packages` | none | Installed first, with one `brew install`. Automatic `brew update` is off. |
 | `scripts` | none | Files run in order as `admin` in its home, with `sudo -n` and the proxy variables. `bash` unless there is a `#!` line. |
@@ -80,6 +82,27 @@ host = "pkg-containers.githubusercontent.com"
 - Scripts must not wait for input: standard input is empty.
 - Use the image with `sour run --image <name> --policy policy.toml`. The run has its own policy.
 - Read a definition you did not write: its scripts decide what later runs start with.
+
+### Extending a shared definition
+
+```toml
+version = 1
+extends = "owner/repo"      # or a clone URL; add #tag, #branch or #commit to pin
+name = "sour-golden-dev"
+packages = ["jq"]
+```
+
+The repository's `sour.toml` names its definition (`version = 1`, `image = "image.toml"`), which
+cannot use `extends` itself.
+
+- Your `name`, `flavor` and `os` replace its values. Packages from both are installed.
+- Its scripts run first, then yours.
+- A host you have any `allow` or `deny` rule for is yours: every rule it has for exactly that host
+  is dropped, so a `deny` alone denies all of the host.
+- It is fetched on every build, and a failed fetch is an error. `--offline` uses the cached copy.
+  Images already built do not change when the repository does.
+- **Its scripts decide what later runs start with.** Ask the user before extending a repository
+  they did not name. The build folder's `extends.txt` has the commit used.
 
 ## Storing images elsewhere
 

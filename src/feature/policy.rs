@@ -21,6 +21,7 @@ mod token;
 
 pub use compile::{CompiledPolicy, CompiledRule, MatchKind, compile};
 pub use error::{EnvError, InjectError, PolicyError, RuleError};
+pub(crate) use extend::override_rules;
 pub use extend::{Loaded, load_extended};
 pub use inject::CompiledInjection;
 pub use load::{load, parse};

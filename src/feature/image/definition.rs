@@ -1,39 +1,20 @@
 //! The file that describes what to install in an image: `sour image build --file`.
 
+mod source;
 #[cfg(test)]
 mod tests;
 
 use std::fs;
-use std::path::{Path, PathBuf};
-
-use serde::Deserialize;
+use std::path::Path;
 
 use crate::feature::image::{Flavor, ImageError, Os};
-use crate::feature::policy::{self, CompiledPolicy, DenyRule, Policy, Rule};
+use crate::feature::policy::{self, CompiledPolicy, Policy};
+use crate::feature::repo::{Checkout, GitRunner, Reference, Refresh, Repos};
+use source::Source;
 
 const VERSION: i64 = 1;
 /// What a Homebrew formula, cask or tap path is made of, besides letters and digits.
 const PACKAGE_PUNCTUATION: &[u8] = b"@+._-/";
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Source {
-    version: i64,
-    name: String,
-    #[serde(default)]
-    flavor: Flavor,
-    #[serde(default)]
-    os: Os,
-    #[serde(default)]
-    packages: Vec<String>,
-    /// Relative to the definition file's folder.
-    #[serde(default)]
-    scripts: Vec<PathBuf>,
-    #[serde(default)]
-    allow: Vec<Rule>,
-    #[serde(default)]
-    deny: Vec<DenyRule>,
-}
 
 /// A definition that has been checked, with its scripts read.
 #[derive(Debug)]
@@ -45,6 +26,8 @@ pub struct Definition {
     pub policy: CompiledPolicy,
     /// Run in order: the packages, then each script.
     pub steps: Vec<Step>,
+    /// The repository it was built on.
+    pub checkout: Option<Checkout>,
 }
 
 #[derive(Debug)]
@@ -54,12 +37,54 @@ pub struct Step {
     pub script: String,
 }
 
+/// How to get at the repository a definition extends.
+pub struct Shared<'a> {
+    /// Where repositories are cached.
+    pub data_dir: Option<&'a Path>,
+    pub refresh: Refresh,
+    /// Use this commit, whatever the definition names.
+    pub commit: Option<&'a str>,
+}
+
 impl Definition {
-    pub fn load(path: &Path) -> Result<Self, ImageError> {
-        let text = read(path)?;
+    pub fn load(path: &Path, shared: &Shared) -> Result<Self, ImageError> {
+        let mut local = Source::parse(&read(path)?)?;
         let folder = path.parent().unwrap_or(Path::new(""));
-        parse(&text, &|script| read(&folder.join(script)))
+        let steps = local.read_scripts(&|script| read(&folder.join(script)), "")?;
+        let Some(reference) = local.extends.take() else {
+            return assemble(local, steps, None);
+        };
+        let checkout = checkout(&reference, shared)?;
+        let (base, mut base_steps) = load_base(&checkout)?;
+        base_steps.extend(steps);
+        assemble(local.on_top_of(base), base_steps, Some(checkout))
     }
+}
+
+fn checkout(reference: &Reference, shared: &Shared) -> Result<Checkout, ImageError> {
+    let data_dir = shared.data_dir.ok_or(ImageError::NoHome)?;
+    let pinned = shared.commit.map(|commit| reference.pinned(commit));
+    let reference = pinned.as_ref().unwrap_or(reference);
+    Ok(Repos::new(&GitRunner, data_dir).checkout(reference, shared.refresh)?)
+}
+
+/// The repository's definition and its scripts, reading nothing from outside the repository.
+fn load_base(checkout: &Checkout) -> Result<(Source, Vec<Step>), ImageError> {
+    let file = checkout.image_file()?;
+    let base = Source::parse(&read(&file)?)?;
+    if base.extends.is_some() {
+        return Err(ImageError::Definition(format!(
+            "the definition in {} cannot use `extends` itself",
+            checkout.repo()
+        )));
+    }
+    let folder = file.parent().unwrap_or(Path::new(""));
+    let origin = format!(" from {}", checkout.repo());
+    let steps = base.read_scripts(
+        &|script| read(&checkout.confine(&folder.join(script))?),
+        &origin,
+    )?;
+    Ok((base, steps))
 }
 
 fn read(path: &Path) -> Result<String, ImageError> {
@@ -69,33 +94,20 @@ fn read(path: &Path) -> Result<String, ImageError> {
     })
 }
 
-/// Parses the text of a definition, getting each script's contents from `script`.
-pub(crate) fn parse(
-    text: &str,
-    script: &dyn Fn(&Path) -> Result<String, ImageError>,
+/// Checks the merged definition. `scripts` are its steps after the packages.
+fn assemble(
+    source: Source,
+    scripts: Vec<Step>,
+    checkout: Option<Checkout>,
 ) -> Result<Definition, ImageError> {
-    let source: Source = toml::from_str(text).map_err(|error| {
-        let start = error.span().map_or(0, |span| span.start);
-        let line = text.bytes().take(start).filter(|&b| b == b'\n').count() + 1;
-        let message = error.message().replace('\n', " ");
-        ImageError::Definition(format!("line {line}: {message}"))
-    })?;
-    if source.version != VERSION {
-        let found = source.version;
-        return Err(ImageError::Definition(format!(
-            "unsupported version {found}; this build reads {VERSION}"
-        )));
-    }
+    let name = source
+        .name
+        .ok_or_else(|| ImageError::Definition("missing field `name`".to_owned()))?;
     let mut steps = Vec::new();
     if !source.packages.is_empty() {
         steps.push(packages_step(&source.packages)?);
     }
-    for path in &source.scripts {
-        steps.push(Step {
-            label: format!("running {}", path.display()),
-            script: script(path)?,
-        });
-    }
+    steps.extend(scripts);
     let policy = policy::compile(&Policy {
         version: VERSION,
         extends: None,
@@ -107,12 +119,24 @@ pub(crate) fn parse(
         env: Default::default(),
     })?;
     Ok(Definition {
-        name: source.name,
-        flavor: source.flavor,
-        os: source.os,
+        name,
+        flavor: source.flavor.unwrap_or_default(),
+        os: source.os.unwrap_or_default(),
         policy,
         steps,
+        checkout,
     })
+}
+
+/// Parses the text of a definition on its own, getting each script's contents from `script`.
+#[cfg(test)]
+pub(crate) fn parse(
+    text: &str,
+    script: &dyn Fn(&Path) -> Result<String, ImageError>,
+) -> Result<Definition, ImageError> {
+    let source = Source::parse(text)?;
+    let steps = source.read_scripts(script, "")?;
+    assemble(source, steps, None)
 }
 
 /// One `brew install` of everything. The names are checked, so that quoting them is enough.

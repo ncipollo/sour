@@ -58,6 +58,32 @@ host = "ghcr.io"
 host = "pkg-containers.githubusercontent.com"
 ```
 
+### Extending a shared definition
+
+A definition can build on one kept in a [configuration repository](repositories.md):
+
+```toml
+version = 1
+extends = "owner/repo"
+name = "sour-golden-dev"
+packages = ["jq"]
+```
+
+The base is the definition the repository's `sour.toml` names. It cannot use `extends` itself, and
+its scripts have to be inside the repository.
+
+| Item | Result |
+|---|---|
+| `name`, `flavor`, `os` | Yours if set, else the base's. |
+| `packages` | Both, installed with one `brew install`. |
+| `scripts` | The base's, then yours, each relative to its own file. |
+| `allow`, `deny` | If you have any rule for a host, all base rules for exactly that host are dropped. |
+
+The repository is fetched at each build; `--offline` uses the cached copy. Every step of one build
+uses the same commit, which is written to `extends.txt` in the build's folder. A changed base does
+not change images already built. **The base's scripts decide what later runs start with**, so
+extend only repositories you trust, or pin a commit.
+
 The order is:
 
 1. The file is checked and its scripts read, before anything is downloaded.

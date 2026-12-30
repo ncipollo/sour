@@ -36,6 +36,9 @@ enum ImageCommand {
         /// may reach.
         #[arg(long, conflicts_with_all = ["flavor", "os", "name"])]
         file: Option<PathBuf>,
+        /// Use the cached copy of a repository the file extends, without fetching.
+        #[arg(long, requires = "file")]
+        offline: bool,
     },
     /// Used by the build script: create the proxy CA and print the certificate's path.
     #[command(hide = true)]
@@ -49,6 +52,9 @@ enum ImageCommand {
         name: String,
         #[arg(long)]
         file: PathBuf,
+        /// The commit of the extended repository to use.
+        #[arg(long)]
+        base_commit: Option<String>,
     },
 }
 
@@ -94,16 +100,22 @@ pub fn run(args: ImageArgs) -> ExitCode {
             name,
             yes,
             file,
+            offline,
         } => report(build(BuildOptions {
             flavor: flavor.into(),
             os: os.into(),
             name,
             assume_yes: yes,
             definition: file,
+            offline,
         })),
         ImageCommand::EnsureCa => report(image::ensure_ca().map(|path| print_path(&path))),
         ImageCommand::Boot { name } => report(image::boot(&name)),
-        ImageCommand::Install { name, file } => report(image::install(&name, &file)),
+        ImageCommand::Install {
+            name,
+            file,
+            base_commit,
+        } => report(image::install(&name, &file, base_commit.as_deref())),
     }
 }
 

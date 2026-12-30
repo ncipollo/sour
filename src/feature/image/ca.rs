@@ -32,7 +32,8 @@ async fn start_once(data_dir: PathBuf) -> Result<(), ImageError> {
             inject: Vec::new(),
         },
         injected: Vec::new(),
-        log_path: data_dir.join("ca-setup/requests.jsonl"),
+        status_path: data_dir.join("ca-setup/ready.jsonl"),
+        recording: None,
         data_dir,
     };
     Mitmdump::default().start(config).await?.stop().await;

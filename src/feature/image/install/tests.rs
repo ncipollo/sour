@@ -97,6 +97,9 @@ async fn install_with(guest: &Guest, runner: &FakeRunner) -> Result<(), ImageErr
     let setup = Setup {
         name: VmName::new("dev-building").unwrap(),
         definition,
+        run_id: "image-build-1-1".to_owned(),
+        image: "dev".to_owned(),
+        policy: "dev.toml".to_owned(),
         data_dir: dir.path().to_owned(),
         log_dir: dir.path().to_owned(),
     };

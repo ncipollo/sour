@@ -10,7 +10,9 @@ use tokio::task;
 use crate::feature::data_dir;
 use crate::feature::doctor::{self, Context};
 use crate::feature::policy::{self, CompiledPolicy, Loaded};
+use crate::feature::proxy::Recording;
 use crate::feature::repo::Checkout;
+use crate::feature::request_log::{self, RequestLog, RunKind, RunRecord};
 use crate::feature::run::save::Save;
 use crate::feature::run::{Env, RunError, RunRequest};
 use crate::feature::secrets::{self, Secret};
@@ -35,6 +37,9 @@ pub(super) struct Plan {
     pub data_dir: PathBuf,
     /// Holds this run's logs. It outlives the VM.
     pub run_dir: PathBuf,
+    /// This run, in the request database.
+    pub run_id: String,
+    pub requests: RequestLog,
 }
 
 impl Plan {
@@ -71,7 +76,17 @@ impl Plan {
         // Before anything is created, so that a missing secret leaves nothing behind.
         let injected = secrets::resolve(&source.inject, env.variables).await?;
         let vm = ThrowawayName::generate();
-        let run_dir = create_run_dir(&data_dir, &vm)?;
+        let run_id = run_id(&vm);
+        let run_dir = create_run_dir(&data_dir, &run_id)?;
+        let requests = RequestLog::open(&data_dir).await?;
+        requests
+            .start_run(&RunRecord {
+                run_id: run_id.clone(),
+                kind: RunKind::Run,
+                image: image.as_str().to_owned(),
+                policy: request.policy.display().to_string(),
+            })
+            .await?;
         record(&run_dir, checkout.as_ref())?;
         Ok(Self {
             policy,
@@ -90,11 +105,20 @@ impl Plan {
             disks,
             data_dir,
             run_dir,
+            run_id,
+            requests,
         })
     }
 
-    pub(super) fn log_path(&self) -> PathBuf {
-        self.run_dir.join("requests.jsonl")
+    pub(super) fn status_path(&self) -> PathBuf {
+        self.run_dir.join("ready.jsonl")
+    }
+
+    pub(super) fn recording(&self) -> Recording {
+        Recording {
+            db_path: request_log::db_path(&self.data_dir),
+            run_id: self.run_id.clone(),
+        }
     }
 }
 
@@ -118,8 +142,15 @@ fn record(run_dir: &Path, checkout: Option<&Checkout>) -> Result<(), RunError> {
 }
 
 /// The run's folder is named for its VM.
-fn create_run_dir(data_dir: &Path, vm: &ThrowawayName) -> Result<PathBuf, RunError> {
-    let id = vm.name().as_str().trim_start_matches(THROWAWAY_PREFIX);
+/// The VM name without its prefix.
+fn run_id(vm: &ThrowawayName) -> String {
+    vm.name()
+        .as_str()
+        .trim_start_matches(THROWAWAY_PREFIX)
+        .to_owned()
+}
+
+fn create_run_dir(data_dir: &Path, id: &str) -> Result<PathBuf, RunError> {
     data_dir::new_log_dir(data_dir, id).map_err(RunError::Start)
 }
 

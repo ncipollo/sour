@@ -122,7 +122,10 @@ async fn execute<P: Proxy, M: Machine>(
         () = signals.received() => Err(RunError::Interrupted),
         outcome = session.supervise(&env.proxy, &env.machine) => outcome,
     };
-    let outcome = outcome.and_then(|()| session.save());
+    let outcome = match outcome {
+        Ok(()) => session.save().await,
+        failed => failed,
+    };
     let cleanup = session.teardown(&env.machine).await;
     outcome.and(cleanup)
 }

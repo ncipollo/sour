@@ -258,7 +258,7 @@ provision() {
 # Boots the VM a second time, behind the proxy, for what the definition installs.
 apply_definition() {
     [ -n "$definition" ] || return 0
-    "$SOUR" image install "$building" --file "$definition" \
+    "$SOUR" image install "$building" --file "$definition" --image "$name" \
         ${base_commit:+--base-commit "$base_commit"} ||
         die "the image definition could not be applied"
 }

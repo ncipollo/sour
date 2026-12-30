@@ -26,7 +26,8 @@ fn fixture() -> Fixture {
             inject: Vec::new(),
         },
         injected: Vec::new(),
-        log_path: dir.path().join("run/requests.jsonl"),
+        status_path: dir.path().join("run/ready.jsonl"),
+        recording: None,
         data_dir: dir.path().join("data"),
     };
     Fixture { dir, config }
@@ -49,7 +50,7 @@ impl Fixture {
         let hash = hex_sha256(&serde_json::to_vec(&self.config.policy).unwrap());
         format!(
             r#"echo '{{"event":"ready","policy_sha256":"{hash}","port":4321}}' >> '{}'"#,
-            self.config.log_path.display()
+            self.config.status_path.display()
         )
     }
 
@@ -155,7 +156,7 @@ async fn secrets_are_only_on_standard_input() {
     let handle = fixture.start(&backend).await.unwrap();
     assert_eq!(fs::read_to_string(input).unwrap(), r#"["Bearer hunter2"]"#);
     assert!(!fs::read_to_string(args).unwrap().contains("hunter2"));
-    let run_dir = fixture.config.log_path.parent().unwrap();
+    let run_dir = fixture.config.status_path.parent().unwrap();
     for entry in fs::read_dir(run_dir).unwrap() {
         let contents = fs::read(entry.unwrap().path()).unwrap();
         assert!(!String::from_utf8_lossy(&contents).contains("hunter2"));

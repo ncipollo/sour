@@ -331,19 +331,22 @@ read them, so use [injection](#keeping-api-keys-out-of-the-vm) for real keys. Se
 
 ## Logs
 
-Each run has a folder in `~/.sour/runs/`, named by its start time (UTC)
-and run id. It stays after the VM is deleted, and nothing deletes it automatically.
-An install from before sour used `~/.sour` is moved there the first time any command runs.
+Every request the proxy decides on, from every run and image build, is recorded in one SQLite
+database, `~/.sour/requests.db`, readable only by you. The table `runs` has a row for each run with
+its image, the image it saved, its policy and its times; `requests` has the rows below. Query it
+with `sqlite3`:
 
-`requests.jsonl` holds one JSON object per line:
-
-```json
-{"ts": "2026-12-29T15:34:47.734+00:00", "event": "deny", "method": "CONNECT", "scheme": null, "host": "init.push.apple.com", "port": 443, "path": "", "status": 403, "reason": "not in policy"}
+```sh
+sqlite3 ~/.sour/requests.db "SELECT host, port, reason, COUNT(*) FROM requests WHERE event = 'deny' GROUP BY 1, 2, 3"
 ```
+
+Each run also has a folder in `~/.sour/runs/`, named by its start time (UTC) and run id, with
+`mitmdump.log` and `tart.log`. It stays after the VM is deleted, and nothing deletes it
+automatically. An install from before sour used `~/.sour` is moved there the first time any
+command runs.
 
 | `event` | Meaning |
 |---|---|
-| `ready` | The proxy loaded the policy. |
 | `allow` | A request was let through. |
 | `deny` | A request or connection was refused. |
 | `tls_failed` | A client would not accept the proxy's certificate. |
@@ -351,8 +354,7 @@ An install from before sour used `~/.sour` is moved there the first time any com
 | `error` | The policy addon failed; whatever it was handling was blocked. |
 
 Bodies, headers and query strings are not logged. Hostnames and paths are. See
-[docs/log.md](docs/log.md). `mitmdump.log` and `tart.log` in the same folder hold those programs'
-output.
+[docs/log.md](docs/log.md).
 
 ## How it works and what it protects against
 

@@ -14,6 +14,7 @@ import ipaddress
 import json
 import os
 import re
+import sqlite3
 import sys
 from datetime import datetime, timezone
 
@@ -33,6 +34,48 @@ TOKEN = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")  # Header names and methods.
 HEADER_VALUE = re.compile(r"[ -~]+")
 # These answer with the request they received, which would hand an injected value to the client.
 ECHO_METHODS = {"CONNECT", "TRACE", "TRACK"}
+
+
+# The version of `PRAGMA user_version` that this addon writes. See migrations/.
+SCHEMA_VERSION = 1
+BUSY_TIMEOUT_MS = 5000
+FIELDS = ("method", "scheme", "host", "port", "path", "status", "bytes", "rule", "reason", "sni")
+
+
+class RequestDb:
+    """The request table of ~/.sour/requests.db, which sour created and migrated. Each write is a
+    transaction of its own, kept short because it happens on the event loop. Errors are not caught:
+    a request that cannot be recorded must not be let through."""
+
+    def __init__(self, connection, run_id):
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        if version != SCHEMA_VERSION:
+            raise ValueError(f"the request database has schema version {version}")
+        self.connection = connection
+        self.run_id = run_id
+
+    @classmethod
+    def open(cls, path, run_id):
+        connection = sqlite3.connect(path, timeout=BUSY_TIMEOUT_MS / 1000, isolation_level=None)
+        connection.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+        connection.execute("PRAGMA journal_mode = WAL")
+        return cls(connection, run_id)
+
+    def record(self, ts, event, fields):
+        unknown = set(fields) - set(FIELDS)
+        if unknown:
+            raise ValueError(f"unknown fields {sorted(unknown)}")
+        columns = ["run_id", "ts", "event", *fields]
+        marks = ", ".join("?" for _ in columns)
+        self.connection.execute(
+            f"INSERT INTO requests ({', '.join(columns)}) VALUES ({marks})",
+            [self.run_id, ts, event, *fields.values()],
+        )
+
+    def policy_loaded(self, sha256):
+        self.connection.execute(
+            "UPDATE runs SET policy_sha256 = ? WHERE run_id = ?", (sha256, self.run_id)
+        )
 
 
 class BlockedAddress(OSError):
@@ -380,13 +423,16 @@ def fail_closed(hook):
 class SourPolicy:
     def __init__(self):
         self.policy = None  # Until it is loaded, everything is denied.
-        self.log_file = None
+        self.status_file = None  # Where sour learns that the proxy is ready, or why it is not.
+        self.db = None
         self.tunnels = {}  # Client connection id -> the destination its CONNECT was allowed.
         self.headers = []  # (host, header, value) to inject.
 
     def load(self, loader):
         loader.add_option("sour_policy", str, "", "Path of the compiled policy.")
-        loader.add_option("sour_log", str, "", "Path of the decision log.")
+        loader.add_option("sour_status", str, "", "Path of the file that reports readiness.")
+        loader.add_option("sour_db", str, "", "Path of the request database.")
+        loader.add_option("sour_run", str, "", "The run that requests belong to.")
 
     def running(self):
         try:
@@ -401,7 +447,9 @@ class SourPolicy:
 
     def start(self):
         options = ctx.options
-        self.log_file = open(options.sour_log, "a", encoding="utf-8")
+        self.status_file = open(options.sour_status, "a", encoding="utf-8")
+        if options.sour_db:
+            self.db = RequestDb.open(options.sour_db, options.sour_run)
         weakened = [
             name
             for name in ("ignore_hosts", "allow_hosts", "tcp_hosts", "udp_hosts",
@@ -438,12 +486,28 @@ class SourPolicy:
         loop.getaddrinfo = guarded
 
     def log(self, event, **fields):
-        if self.log_file is None:
-            return
         time = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
-        line = {"ts": time, "event": event, **fields}
-        self.log_file.write(json.dumps(line) + "\n")
-        self.log_file.flush()
+        if event == "error":
+            # Before the database, which may be what failed, so that sour hears why.
+            self.report(time, event, fields)
+        self.record(time, event, fields)
+        if event == "ready":
+            # Only once the database has taken the policy: sour starts the VM on this line.
+            self.report(time, event, fields)
+
+    def report(self, time, event, fields):
+        if self.status_file is not None:
+            line = {"ts": time, "event": event, **fields}
+            self.status_file.write(json.dumps(line) + "\n")
+            self.status_file.flush()
+
+    def record(self, time, event, fields):
+        if self.db is None:
+            return
+        if event == "ready":
+            self.db.policy_loaded(fields["policy_sha256"])
+        else:
+            self.db.record(time, event, fields)
 
     def log_flow(self, event, flow, **fields):
         request = flow.request

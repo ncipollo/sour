@@ -47,7 +47,7 @@ impl Proxy for Mitmdump {
             return Err(ProxyError::NotLoopback(config.listen.ip()));
         }
         let files = RunFiles::prepare(&config)?;
-        let log = ReadyLog::open(&config.log_path, files.policy_hash.clone())?;
+        let log = ReadyLog::open(&config.status_path, files.policy_hash.clone())?;
         let args = args::build(config.listen, &files);
         let input = input::encode(&config.injected);
         let mut process =

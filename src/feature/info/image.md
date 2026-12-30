@@ -76,8 +76,8 @@ host = "pkg-containers.githubusercontent.com"
 | `[[allow]]`, `[[deny]]` | none | What may be reached while installing, as in a policy (`sour info policy`). |
 
 - There is no `[[inject]]`, `[env]` or `include`, so private repositories do not work.
-- Everything not allowed is denied. After a failure, find the `deny` lines in the `requests.jsonl`
-  whose path is printed (`sour info logs`), and ask the user before adding a destination.
+- Everything not allowed is denied. After a failure, find the `deny` rows in `~/.sour/requests.db`
+  for the run id printed at the end (`sour info logs`), and ask the user before adding a destination.
 - A failed step deletes the half-built image and keeps the old one.
 - Scripts must not wait for input: standard input is empty.
 - Use the image with `sour run --image <name> --policy policy.toml`. The run has its own policy.

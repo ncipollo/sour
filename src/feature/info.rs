@@ -50,7 +50,7 @@ pub const TOPICS: &[Topic] = &[
     },
     Topic {
         name: "logs",
-        summary: "The run folder, requests.jsonl and denied requests",
+        summary: "The request database, run folders and denied requests",
         page: include_str!("info/logs.md"),
     },
 ];

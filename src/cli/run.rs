@@ -5,6 +5,7 @@ use clap::Args;
 
 use crate::cli::report;
 use crate::feature::doctor::DEFAULT_IMAGE;
+use crate::feature::repo::Refresh;
 use crate::feature::run::{self, RunRequest, SaveRequest};
 use crate::feature::volume::VolumeMount;
 
@@ -35,12 +36,16 @@ pub struct RunArgs {
     /// Like --save, but write a new image of this name.
     #[arg(long, value_name = "NAME", conflicts_with = "keep_vm")]
     save_as: Option<String>,
+    /// Use the cached copy of a repository the policy extends, without fetching.
+    #[arg(long)]
+    offline: bool,
 }
 
 pub fn run(args: RunArgs) -> ExitCode {
     let save = args.save.then_some(SaveRequest::Source);
     report(run::run(&RunRequest {
         policy: args.policy,
+        refresh: Refresh::offline(args.offline),
         image: args.image,
         volumes: args.volumes,
         headless: args.headless,

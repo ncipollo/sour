@@ -37,6 +37,7 @@ impl Fixture {
             signal: watch::Sender::new(false),
             request: RunRequest {
                 policy,
+                refresh: Refresh::Fetch,
                 image: "gold".to_owned(),
                 volumes: Vec::new(),
                 headless: true,

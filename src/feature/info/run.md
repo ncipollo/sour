@@ -14,6 +14,7 @@ not created until the proxy has loaded the policy.
 | `--remove-leftovers` | off | First delete VMs that crashed runs left behind. Without it they are only listed. |
 | `--save` | off | Replace the image the run started from with this VM (below). |
 | `--save-as <name>` | none | Write this VM to a new image (below). |
+| `--offline` | off | Use the cached copy of a repository the policy extends (`sour info policy`). |
 
 ## For a person
 

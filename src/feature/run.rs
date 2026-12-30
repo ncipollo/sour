@@ -26,6 +26,7 @@ use crate::feature::doctor::Platform;
 use crate::feature::machine::{Machine, SystemMachine};
 use crate::feature::proxy::Proxy;
 use crate::feature::proxy::mitmdump::Mitmdump;
+use crate::feature::repo::Refresh;
 use crate::feature::secrets::Variables;
 use crate::feature::volume::VolumeMount;
 
@@ -38,6 +39,8 @@ use signals::Signals;
 #[derive(Debug, Clone)]
 pub struct RunRequest {
     pub policy: PathBuf,
+    /// Whether to fetch the repository the policy extends.
+    pub refresh: Refresh,
     /// The golden image to clone.
     pub image: String,
     pub volumes: Vec<VolumeMount>,
@@ -74,7 +77,7 @@ struct Env<'a, P, M> {
 /// Runs a VM until it shuts down, something fails, or `sour` is told to stop.
 pub fn run(request: &RunRequest) -> Result<(), RunError> {
     let runtime = Runtime::new().map_err(RunError::Start)?;
-    runtime.block_on(async {
+    let outcome = runtime.block_on(async {
         let signals = Signals::listen().map_err(RunError::Start)?;
         let env = Env {
             // Detached, so that Ctrl-C cannot kill the commands that clean up.
@@ -87,7 +90,10 @@ pub fn run(request: &RunRequest) -> Result<(), RunError> {
             notify: &print_notice,
         };
         execute(&env, request, signals).await
-    })
+    });
+    // An interrupted run does not wait for a fetch; the watchdog kills it.
+    runtime.shutdown_background();
+    outcome
 }
 
 fn host_variable(name: &str) -> Option<OsString> {

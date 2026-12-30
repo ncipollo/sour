@@ -8,9 +8,12 @@ use crate::feature::policy::compile::check_rules;
 use crate::feature::policy::load::read;
 use crate::feature::policy::{EnvError, Policy, PolicyError};
 
+/// Turns the path of an included file into the one to read, or refuses it.
+pub(super) type Resolve<'a> = &'a dyn Fn(&Path) -> Result<PathBuf, PolicyError>;
+
 /// Adds the included files to the top policy. Each file is checked on its own first, so that an
 /// error names the file it is in.
-pub(super) fn merge(mut top: Policy, path: &Path) -> Result<Policy, PolicyError> {
+pub(super) fn merge(mut top: Policy, path: &Path, resolve: Resolve) -> Result<Policy, PolicyError> {
     let folder = path.parent().unwrap_or(Path::new(""));
     let include = mem::take(&mut top.include);
     prepare(&mut top, path)?;
@@ -19,7 +22,8 @@ pub(super) fn merge(mut top: Policy, path: &Path) -> Result<Policy, PolicyError>
         .keys()
         .map(|name| (name.clone(), path.to_owned()))
         .collect();
-    for file in include.iter().map(|name| folder.join(name)) {
+    for name in &include {
+        let file = resolve(&folder.join(name))?;
         let part = read_included(&file)?;
         for (name, value) in part.env {
             if let Some(first) = env_files.insert(name.clone(), file.clone()) {
@@ -44,11 +48,14 @@ fn read_included(file: &Path) -> Result<Policy, PolicyError> {
     if !part.include.is_empty() {
         return Err(PolicyError::in_file(file, PolicyError::NestedInclude));
     }
+    if part.extends.is_some() || part.extends_secrets {
+        return Err(PolicyError::in_file(file, PolicyError::NestedExtends));
+    }
     prepare(&mut part, file)?;
     Ok(part)
 }
 
-fn prepare(policy: &mut Policy, file: &Path) -> Result<(), PolicyError> {
+pub(super) fn prepare(policy: &mut Policy, file: &Path) -> Result<(), PolicyError> {
     check_rules(policy).map_err(|error| PolicyError::in_file(file, error))?;
     for injection in &mut policy.inject {
         injection.file = Some(file.to_owned());

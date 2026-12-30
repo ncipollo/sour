@@ -41,6 +41,16 @@ impl Checkout {
         format!("{} at {short}", self.repo)
     }
 
+    /// The repository and the whole commit id.
+    pub fn full_name(&self) -> String {
+        format!("{} {}", self.repo, self.commit)
+    }
+
+    /// The repository, as it was named.
+    pub fn repo(&self) -> &str {
+        &self.repo
+    }
+
     /// The policy file that `sour.toml` names.
     pub fn policy_file(&self) -> Result<PathBuf, RepoError> {
         self.entry(Entry::Policy)

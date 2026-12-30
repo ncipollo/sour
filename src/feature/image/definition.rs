@@ -98,6 +98,8 @@ pub(crate) fn parse(
     }
     let policy = policy::compile(&Policy {
         version: VERSION,
+        extends: None,
+        extends_secrets: false,
         include: Vec::new(),
         allow: source.allow,
         deny: source.deny,

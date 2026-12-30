@@ -34,7 +34,7 @@ pub struct CompiledRule {
     pub paths: Option<Vec<String>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MatchKind {
     Exact,
@@ -49,6 +49,9 @@ pub fn compile(policy: &Policy) -> Result<CompiledPolicy, PolicyError> {
     }
     if !policy.include.is_empty() {
         return Err(PolicyError::UnresolvedInclude);
+    }
+    if policy.extends.is_some() {
+        return Err(PolicyError::UnresolvedExtends);
     }
     check_env(&policy.env)?;
     let allow: Vec<CompiledRule> = policy

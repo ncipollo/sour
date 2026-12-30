@@ -33,16 +33,19 @@ sour policy check policy.toml --host api.github.com --method POST --path /user
 | `--host <host[:port]>` | none | Also print `allow` or `deny` for this destination (port 443 if not given). |
 | `--method <method>` | any | With `--host`: ask about this method. Without it, whether any method could be allowed. |
 | `--path <path>` | any | With `--host`: ask about this URL path. |
+| `--offline` | off | Use the cached copy of a repository the policy extends. |
 
 It exits 0 when the file is valid, **even if the answer is `deny`**, so read the output. It exits 1
-with a one-line message when the file or destination is invalid. It contacts nothing, runs no
-commands and reads no variables.
+with a one-line message when the file or destination is invalid. It runs no `cmd:` and reads no
+variables. Only a policy with `extends` makes it contact anything, to fetch that repository.
 
 ## Format
 
 | Key | Required | Meaning |
 |---|---|---|
 | `version` | yes | Must be `1`. |
+| `extends` | no | A repository whose policy this one builds on, below. |
+| `extends_secrets` | no | `true` lets that policy have `[[inject]]` rules. |
 | `include` | no | Other policy files to merge, below. |
 | `allow` | no | A list of rules. With none, everything is denied. |
 | `allow.host` | yes | A hostname, `*.` followed by a hostname, or an IP address. No scheme, port or path. |
@@ -115,6 +118,33 @@ include = ["github.toml"]
 - Paths are relative to the top file. Each file needs `version = 1` and cannot include others.
 - Rules and variables are merged. A repeated `env` name, or inject host and header, is an error.
 - A `cmd:` in an included file runs on the host too, so review every file.
+
+## Extending a shared policy
+
+```toml
+version = 1
+extends = "owner/repo"     # or a clone URL; add #tag, #branch or #commit to pin
+# extends_secrets = true   # only if that policy has [[inject]] rules
+
+[[allow]]
+host = "example.com"
+```
+
+The repository's `sour.toml` names its policy (`version = 1`, `policy = "policy.toml"`). Both keys
+go above the first table.
+
+- **A host you have any `allow` or `deny` rule for is yours**: every rule the repository has for
+  exactly that host is dropped. So a `deny` alone for a host denies all of it; to narrow one, write
+  the `allow` rule you want. `*.example.com` and `a.example.com` are different hosts, so the
+  repository's wildcard `deny` still beats your `allow` for a name under it.
+- Your `inject` rule replaces one for the same host and header, and your `env` value one of the
+  same name.
+- It is fetched on every run and check, and a failed fetch is an error. `--offline` uses the cached
+  copy; ask the user before using it.
+- **A push to the repository changes what the next run may reach.** Do not set `extends_secrets`
+  without asking the user: it lets the repository run commands on the host and send secrets away.
+- A VM that can push to the repository can widen the policy of later runs.
+- The run folder's `extends.txt` has the commit used.
 
 ## Environment variables in the VM
 

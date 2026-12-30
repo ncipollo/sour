@@ -54,6 +54,7 @@ fn example_policies_compile() {
             let compiled = policy::parse(&block).and_then(|mut source| {
                 // The files a page's example includes exist only in its prose.
                 source.include.clear();
+                source.extends = None;
                 policy::compile(&source)
             });
             assert!(

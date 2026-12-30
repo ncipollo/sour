@@ -6,6 +6,7 @@
 mod compile;
 mod env;
 mod error;
+mod extend;
 mod host;
 mod include;
 mod inject;
@@ -20,6 +21,7 @@ mod token;
 
 pub use compile::{CompiledPolicy, CompiledRule, MatchKind, compile};
 pub use error::{EnvError, InjectError, PolicyError, RuleError};
+pub use extend::{Loaded, load_extended};
 pub use inject::CompiledInjection;
 pub use load::{load, parse};
 pub use matcher::Access;

@@ -1,11 +1,16 @@
 //! Everything settled before anything is created: checks, leftovers, policy and names.
 
 use std::collections::BTreeMap;
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
+
+use tokio::task;
 
 use crate::feature::data_dir;
 use crate::feature::doctor::{self, Context};
-use crate::feature::policy::{self, CompiledPolicy};
+use crate::feature::policy::{self, CompiledPolicy, Loaded};
+use crate::feature::repo::Checkout;
 use crate::feature::run::save::Save;
 use crate::feature::run::{Env, RunError, RunRequest};
 use crate::feature::secrets::{self, Secret};
@@ -50,7 +55,15 @@ impl Plan {
         let save = save
             .map(|to| Save::prepare(&Vms::new(env.runner), to, &image))
             .transpose()?;
-        let source = policy::load(&request.policy)?;
+        let loaded = load_policy(request, &data_dir).await?;
+        for notice in loaded.notices() {
+            (env.notify)(&notice);
+        }
+        let Loaded {
+            policy: source,
+            checkout,
+            ..
+        } = loaded;
         let policy = policy::compile(&source)?;
         // Like the secrets, before anything is created.
         let volumes = storage::volumes_dir(&data_dir)?;
@@ -59,6 +72,7 @@ impl Plan {
         let injected = secrets::resolve(&source.inject, env.variables).await?;
         let vm = ThrowawayName::generate();
         let run_dir = create_run_dir(&data_dir, &vm)?;
+        record(&run_dir, checkout.as_ref())?;
         Ok(Self {
             policy,
             injected,
@@ -82,6 +96,25 @@ impl Plan {
     pub(super) fn log_path(&self) -> PathBuf {
         self.run_dir.join("requests.jsonl")
     }
+}
+
+/// Off the async threads, so that a slow fetch can still be interrupted.
+async fn load_policy(request: &RunRequest, data_dir: &Path) -> Result<Loaded, RunError> {
+    let (path, refresh) = (request.policy.clone(), request.refresh);
+    let data_dir = data_dir.to_owned();
+    task::spawn_blocking(move || policy::load_extended(&path, Some(&data_dir), refresh))
+        .await
+        .map_err(|error| RunError::Start(io::Error::other(error)))?
+        .map_err(RunError::Policy)
+}
+
+/// Keeps which commit of a repository the run used.
+fn record(run_dir: &Path, checkout: Option<&Checkout>) -> Result<(), RunError> {
+    let Some(checkout) = checkout else {
+        return Ok(());
+    };
+    let line = format!("{}\n", checkout.full_name());
+    fs::write(run_dir.join("extends.txt"), line).map_err(RunError::Start)
 }
 
 /// The run's folder is named for its VM.

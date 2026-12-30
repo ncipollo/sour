@@ -36,6 +36,13 @@ pub enum Refresh {
     Offline,
 }
 
+impl Refresh {
+    /// From an `--offline` flag.
+    pub fn offline(offline: bool) -> Self {
+        if offline { Self::Offline } else { Self::Fetch }
+    }
+}
+
 /// The cached repositories.
 pub struct Repos<'a> {
     runner: &'a dyn CommandRunner,

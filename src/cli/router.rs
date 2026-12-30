@@ -5,6 +5,7 @@ use clap::{Parser, Subcommand};
 use crate::cli::doctor::{self, DoctorArgs};
 use crate::cli::image::{self, ImageArgs};
 use crate::cli::info::{self, InfoArgs};
+use crate::cli::logs::{self, LogsArgs};
 use crate::cli::policy::{self, PolicyArgs};
 use crate::cli::report;
 use crate::cli::run::{self, RunArgs};
@@ -37,6 +38,8 @@ enum Command {
     Storage(StorageArgs),
     /// Work with network policy files.
     Policy(PolicyArgs),
+    /// Ask what the proxy allowed and denied, from the request database.
+    Logs(LogsArgs),
     /// Print documentation for agents: how to set up and use sour.
     #[command(visible_alias = "instructions")]
     Info(InfoArgs),
@@ -75,6 +78,7 @@ fn dispatch(command: Command) -> ExitCode {
         Command::Volume(args) => volume::run(args),
         Command::Storage(args) => storage::run(args),
         Command::Policy(args) => policy::run(args),
+        Command::Logs(args) => logs::run(args),
         Command::Info(args) => info::run(args),
     }
 }
@@ -117,6 +121,27 @@ mod tests {
             &["sour", "storage", "set", "/Volumes/drive/sour"],
             &["sour", "storage", "show"],
             &["sour", "storage", "reset"],
+            &["sour", "logs", "runs", "--image", "base", "--json"],
+            &[
+                "sour",
+                "logs",
+                "summary",
+                "--outcome",
+                "denied",
+                "--host",
+                "*.github.com",
+            ],
+            &[
+                "sour",
+                "logs",
+                "search",
+                "--run",
+                "sour-run-1-2",
+                "--path",
+                "/v1/*",
+                "--limit",
+                "5",
+            ],
             &["sour", "info"],
             &["sour", "info", "run"],
             &["sour", "instructions"],

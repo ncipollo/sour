@@ -71,6 +71,36 @@ request, with `method`, `path` and `reason` `not in policy`. This is always on.
   `CONNECT`, with no path recorded.
 - The client sees the `403` inside the TLS tunnel, not on the `CONNECT`.
 
+## Querying with `sour logs`
+
+```sh
+sour logs runs [filters]      # runs and image builds, newest first, with image and policy
+sour logs summary [filters]   # counts by host, method and path, with the reason for a denial
+sour logs search [filters]    # one line per request, newest first
+```
+
+Filters, all optional and combined with AND:
+
+| Flag | Matches |
+|---|---|
+| `--run <id>` | A run id, or its VM's name `sour-run-<id>`. |
+| `--image <name>` | Runs that cloned, built or saved that image. A name is reused when an image is rebuilt or saved over, so it matches every run that used it; narrow it with `--since`. |
+| `--host <host>` | An exact host (case ignored), or `*.domain` for its subdomains. |
+| `--path <path>` | An exact path, or a prefix ending in `/*` (which also matches the prefix itself), as in a [policy](policy.md#paths). |
+| `--method <method>` | An HTTP method. |
+| `--outcome allowed\|denied` | Requests that were let through, or refused. |
+| `--since`, `--until` | UTC dates or date-times, such as `2026-12-30` or `2026-12-30T15:00`. `--until` is exclusive. |
+| `--connects` | Also show `CONNECT` rows. |
+
+An HTTPS request leaves a `CONNECT` row and a row of its own; both views show only the request,
+unless `--connects` is given. A `CONNECT` that was refused outright is always shown.
+
+Output stops at 100 rows (`--limit` changes that) and says so on stderr. `--json` prints one document,
+`{"limit": ..., "truncated": ..., "rows": [...]}`, with the same columns as the database. In text
+output, control characters in hosts and paths are escaped as `\n` or `\u{1b}`, because the guest
+chooses them. A missing database gives no rows, not an error. Runs that are still going, or were
+killed, have a null `ended_at`.
+
 ## What the proxy refuses
 
 - Anything the [policy](policy.md) does not list, with `403`.

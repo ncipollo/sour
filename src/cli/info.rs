@@ -76,6 +76,7 @@ mod tests {
             "image build" | "storage set" | "storage show" | "storage reset" => Some("image"),
             "policy check" => Some("policy"),
             "volume create" | "volume list" | "volume delete" => Some("volume"),
+            "logs runs" | "logs summary" | "logs search" => Some("logs"),
             "info" => Some("general"),
             _ => None,
         }

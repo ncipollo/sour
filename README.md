@@ -356,6 +356,14 @@ command runs.
 Requests to HTTPS hosts that the policy does not list are recorded with their method and path
 and still refused.
 
+Ask without writing SQL:
+
+```sh
+sour logs runs
+sour logs summary --outcome denied
+sour logs search --host '*.github.com' --json
+```
+
 Bodies, headers and query strings are not logged. Hostnames and paths are. See
 [docs/log.md](docs/log.md).
 

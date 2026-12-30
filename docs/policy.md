@@ -32,6 +32,8 @@ or `--path`, the answer is whether any method or path could be allowed.
 | Key | Required | Meaning |
 |---|---|---|
 | `version` | yes | Must be `1`. |
+| `extends` | no | A [shared policy](#extending-a-shared-policy) from a repository. |
+| `extends_secrets` | no | `true` lets the shared policy have `inject` rules. Defaults to `false`. |
 | `include` | no | [Other policy files](#splitting-a-policy) to merge into this one. |
 | `allow` | no | A list of rules. With none, everything is denied. |
 | `allow.host` | yes | A hostname, `*.` followed by a hostname, or an IP address. |
@@ -73,6 +75,45 @@ host = "example.com"
 
 **Review included files as carefully as the top one.** A `cmd:` reference in any of
 them runs on your Mac.
+
+## Extending a shared policy
+
+A policy can build on one kept in a [configuration repository](repositories.md):
+
+```toml
+version = 1
+extends = "owner/repo"
+
+[[allow]]
+host = "example.com"
+```
+
+The base is the policy file the repository's `sour.toml` names. It may `include` files from the
+repository, but cannot use `extends` itself, and neither can a file you include. `extends` and
+`extends_secrets` go above the first table.
+
+Your rules (the file given to `sour` and what it includes) override the base:
+
+| Item | What is replaced |
+|---|---|
+| `allow`, `deny` | If you have any rule for a host, **all** base rules for exactly that host are dropped. |
+| `inject` | The base rule for the same host and header. |
+| `env` | The base variable of the same name. |
+
+- A `deny` of yours for a host also drops the base's `allow` for it, so it denies all of the host.
+  To narrow what the base allows, write the `allow` rule you want instead.
+- Hosts are compared as written patterns: `*.example.com` and `api.example.com` are different, so a
+  base wildcard `deny` still beats your `allow` for a name under it.
+- If your rules leave a base `inject` host with no `allow` rule, it is dropped with a notice.
+
+**A push to the repository changes what your next run may reach**, with no change on your side. Pin
+a commit with `extends = "owner/repo#<commit>"` to prevent that. A base with any `inject` rule is
+refused unless you set `extends_secrets = true`, which lets the repository run `cmd:` references on
+your Mac and send your secrets to hosts it chooses. A VM with push access to the repository, for
+example through an injected token, can widen the policy of later runs.
+
+`sour run` prints the repository and commit it used and writes them to `extends.txt` in the run
+folder.
 
 ## Matching rules
 
@@ -268,7 +309,8 @@ value = "Bearer ${{cmd:gh auth token}}"
 
 **A policy with `cmd:` runs code on your Mac, with your permissions.** Read a
 policy someone else wrote as you would read their shell script before you
-`sour run` it. `sour policy check` runs no commands and reads no variables.
+`sour run` it. `sour policy check` runs no `cmd:` references and reads no variables. For a policy
+with `extends` it does run `git` or `gh`, to fetch the repository.
 
 A reference ends at the first `}}`, so a command cannot contain `}}`. A value
 without a reference is rejected, to keep keys out of policy files. The text and

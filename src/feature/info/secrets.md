@@ -5,6 +5,8 @@ requests, so the VM never holds it.
 
 **`cmd:` runs on the host**, with the user's permissions, when a run starts. Treat a policy with
 `cmd:` like a shell script: read one you did not write, and every file it includes, before running it.
+A policy that `extends` a repository takes its `[[inject]]` rules only with `extends_secrets = true`
+(`sour info policy`).
 
 ```toml
 version = 1

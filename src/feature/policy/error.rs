@@ -7,6 +7,8 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::feature::repo::RepoError;
+
 pub use env::EnvError;
 pub use inject::InjectError;
 pub use rule::RuleError;
@@ -27,6 +29,13 @@ pub enum PolicyError {
     InvalidTarget(String),
     NestedInclude,
     UnresolvedInclude,
+    NestedExtends,
+    UnresolvedExtends,
+    /// A repository's policy injects secrets and the local one has not agreed to that.
+    SecretsNotAllowed(String),
+    Repo(RepoError),
+    /// A repository needs somewhere to be cached.
+    NoHome,
     /// An error in one file of a split policy.
     InFile {
         path: PathBuf,
@@ -51,21 +60,48 @@ impl fmt::Display for PolicyError {
                 write!(f, "invalid destination {target:?}; use host or host:port")
             }
             Self::NestedInclude => write!(f, "an included policy cannot include others"),
-            Self::UnresolvedInclude => write!(f, "the included policy files were not loaded"),
             Self::InFile { path, source } => write!(f, "in policy file {path:?}: {source}"),
             Self::Rule(error) => error.fmt(f),
             Self::Inject(error) => error.fmt(f),
             Self::Env(error) => error.fmt(f),
+            other => other.describe_shared(f),
         }
     }
 }
 
 impl PolicyError {
+    /// The message for a problem with including or extending.
+    fn describe_shared(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnresolvedInclude => write!(f, "the included policy files were not loaded"),
+            Self::NestedExtends => write!(
+                f,
+                "only the policy file given to sour can use `extends` or `extends_secrets`"
+            ),
+            Self::UnresolvedExtends => write!(f, "the policy it extends was not loaded"),
+            Self::SecretsNotAllowed(repo) => write!(
+                f,
+                "the policy in {repo} has [[inject]] rules, which send secrets from this Mac; \
+                 to allow that, set `extends_secrets = true`"
+            ),
+            Self::Repo(error) => write!(f, "{error}"),
+            Self::NoHome => write!(f, "no home directory; set HOME"),
+            // The others, which `fmt` handles.
+            other => write!(f, "{other:?}"),
+        }
+    }
+
     pub(super) fn in_file(path: &Path, source: Self) -> Self {
         Self::InFile {
             path: path.to_owned(),
             source: Box::new(source),
         }
+    }
+}
+
+impl From<RepoError> for PolicyError {
+    fn from(error: RepoError) -> Self {
+        Self::Repo(error)
     }
 }
 

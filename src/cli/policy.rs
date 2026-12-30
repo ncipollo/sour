@@ -4,7 +4,9 @@ use std::process::ExitCode;
 use clap::{Args, Subcommand};
 
 use crate::cli::report;
+use crate::feature::data_dir::data_dir;
 use crate::feature::policy::{self, Access, PolicyError, Target};
+use crate::feature::repo::Refresh;
 
 #[derive(Args)]
 pub struct PolicyArgs {
@@ -31,6 +33,9 @@ struct CheckArgs {
     /// Ask about this URL path. Without it: whether any path could be allowed.
     #[arg(long, requires = "host")]
     path: Option<String>,
+    /// Use the cached copy of a repository the policy extends.
+    #[arg(long)]
+    offline: bool,
 }
 
 pub fn run(args: PolicyArgs) -> ExitCode {
@@ -40,7 +45,12 @@ pub fn run(args: PolicyArgs) -> ExitCode {
 }
 
 fn check(args: &CheckArgs) -> Result<(), PolicyError> {
-    let compiled = policy::compile(&policy::load(&args.file)?)?;
+    let refresh = Refresh::offline(args.offline);
+    let loaded = policy::load_extended(&args.file, data_dir().as_deref(), refresh)?;
+    for notice in loaded.notices() {
+        eprintln!("sour: {notice}");
+    }
+    let compiled = policy::compile(&loaded.policy)?;
     let Some(host) = &args.host else {
         println!(
             "policy is valid ({} allow rules, {} deny rules, {} inject rules)",

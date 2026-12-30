@@ -109,6 +109,7 @@ afterwards unless you [save it](#saving-a-vm).
 | `--remove-leftovers` | off | First delete VMs that crashed runs left behind. Without it they are only listed. |
 | `--save` | off | [Save the VM](#saving-a-vm) over the image the run started from. |
 | `--save-as <name>` | none | [Save the VM](#saving-a-vm) to a new image. |
+| `--offline` | off | Use the cached copy of a [shared policy](docs/policy.md#extending-a-shared-policy). |
 
 `sour run` prints these two lines on stderr, so that scripts know which VM to use with
 `tart exec` and when:
@@ -261,6 +262,7 @@ Validates a policy file.
 | `--host <host[:port]>` | none | Also print `allow` or `deny` for this destination (port 443 if not given). |
 | `--method <method>` | any | With `--host`: ask about this HTTP method. |
 | `--path <path>` | any | With `--host`: ask about this URL path. |
+| `--offline` | off | Use the cached copy of a [shared policy](docs/policy.md#extending-a-shared-policy). |
 
 Exit status is 0 when the file is valid, whatever the answer, and 1 otherwise.
 
@@ -288,6 +290,9 @@ as `["/v1/*"]`, to cover only [those URL paths](docs/policy.md#paths).
 
 A policy can be [split into files](docs/policy.md#splitting-a-policy) with
 `include = ["github.toml"]`.
+
+A policy can [build on a shared one](docs/policy.md#extending-a-shared-policy) from a git
+repository with `extends = "owner/repo"`, and override it host by host.
 
 The full format and matching rules are in [docs/policy.md](docs/policy.md).
 
@@ -383,6 +388,7 @@ Changing the guest's proxy settings removes its access rather than widening it.
 - An [injected key](docs/policy.md#injecting-secrets) is hidden from the VM but usable by it, and
   an API that echoes credentials back exposes it.
 - A policy with a `cmd:` reference, in it or in a file it includes, runs that command on your Mac.
+- A policy that `extends` a repository changes whenever that repository does.
 - Other programs running on your Mac can connect to the proxy while a run is active.
 - Golden images are built locally and must not be redistributed.
 

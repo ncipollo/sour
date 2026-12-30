@@ -12,7 +12,7 @@ pub fn load(path: &Path) -> Result<Policy, PolicyError> {
     if policy.include.is_empty() {
         return Ok(policy);
     }
-    merge(policy, path)
+    merge(policy, path, &|file| Ok(file.to_owned()))
 }
 
 pub(super) fn read(path: &Path) -> Result<Policy, PolicyError> {

@@ -4,12 +4,21 @@ use std::path::PathBuf;
 use serde::Deserialize;
 
 use crate::feature::policy::ValueTemplate;
+use crate::feature::repo::Reference;
 
 /// The policy file as written by the user.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
     pub version: i64,
+    /// A repository whose policy this one builds on. [`load_extended`] merges and clears it.
+    ///
+    /// [`load_extended`]: crate::feature::policy::load_extended
+    #[serde(default)]
+    pub extends: Option<Reference>,
+    /// Lets that repository's policy have `[[inject]]` rules.
+    #[serde(default)]
+    pub extends_secrets: bool,
     /// Other policy files, relative to this one's folder. [`load`] merges and clears it.
     ///
     /// [`load`]: crate::feature::policy::load

@@ -426,6 +426,7 @@ class SourPolicy:
         self.status_file = None  # Where sour learns that the proxy is ready, or why it is not.
         self.db = None
         self.tunnels = {}  # Client connection id -> the destination its CONNECT was allowed.
+        self.recorded = set()  # Clients whose tunnel was accepted only to see what it requests.
         self.headers = []  # (host, header, value) to inject.
 
     def load(self, loader):
@@ -563,6 +564,9 @@ class SourPolicy:
     async def decide(self, flow):
         """Allows or blocks a request, logging a denial. Returns whether it is allowed."""
         reason, rule = self.refusal(flow)
+        if reason is None and flow.client_conn.id in self.recorded:
+            # Nothing in a tunnel that was accepted for recording is ever allowed, whatever it names.
+            reason, rule = "differs from the CONNECT destination", None
         if reason is None:
             # Only now that the name is allowed may it be looked up.
             try:
@@ -596,8 +600,28 @@ class SourPolicy:
                 # HTTP/2 allows only lowercase names.
                 request.headers[header.lower() if request.is_http2 else header] = value
 
+    def records_paths(self, flow):
+        """Whether a refused CONNECT is accepted locally, so that the requests in it can be
+        recorded. Only for a name on port 443 that the policy does not list, and never inside a
+        tunnel. Hosts that a `deny` rule covers are still refused at the CONNECT."""
+        request = flow.request
+        if self.policy is None or flow.client_conn.id in self.tunnels:
+            return False
+        if request.method != "CONNECT" or request.port != 443:
+            return False
+        if not isinstance(parse_host(wire_host(request.host)), str):
+            return False  # An address, or a name that is not valid.
+        return self.refusal(flow)[0] == "not in policy"
+
     @fail_closed
     async def http_connect(self, flow):
+        if self.records_paths(flow):
+            # No lookup and no upstream connection: every request inside is refused in `decide`.
+            self.log_flow("deny", flow, reason="not in policy")
+            destination = parse_host(wire_host(flow.request.host)), flow.request.port
+            self.tunnels[flow.client_conn.id] = destination
+            self.recorded.add(flow.client_conn.id)
+            return
         if await self.decide(flow):
             destination = parse_host(wire_host(flow.request.host)), flow.request.port
             self.tunnels[flow.client_conn.id] = destination
@@ -634,6 +658,7 @@ class SourPolicy:
 
     def client_disconnected(self, client):
         self.tunnels.pop(client.id, None)
+        self.recorded.discard(client.id)
 
     @fail_closed
     def server_connect(self, data):
@@ -655,6 +680,9 @@ class SourPolicy:
 
     @fail_closed
     def tls_clienthello(self, data):
+        if data.context.client.id in self.recorded:
+            # The certificate comes from the name the client asked for. Nothing is contacted.
+            data.establish_server_tls_first = False
         # Send the authorized name upstream, not whatever name the client asked for.
         data.context.server.sni = data.context.server.address[0]
 

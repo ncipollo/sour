@@ -3,6 +3,7 @@ import io
 import ipaddress
 import json
 import sqlite3
+import types
 
 import pytest
 from mitmproxy.test import tflow
@@ -307,3 +308,91 @@ def test_the_policy_hash_is_kept_with_the_run(addon):
     (row,) = addon.db.connection.execute("SELECT policy_sha256 FROM runs").fetchall()
     assert row == ("abc",)
     assert events(addon) == []
+
+
+def connect(host, port=443, client_of=None):
+    flow = request_to(host, port, method="CONNECT")
+    flow.request.authority = f"{host}:{port}"
+    if client_of is not None:
+        flow.client_conn = client_of.client_conn
+    return flow
+
+
+def tunnel_request(tunnel, host="unlisted.test", path="/a/info/refs?service=x"):
+    flow = secure_request(host)
+    flow.client_conn = tunnel.client_conn
+    flow.request.path = path
+    return flow
+
+
+def test_an_unlisted_name_is_tunnelled_so_that_its_requests_can_be_recorded(addon):
+    tunnel = run(addon.http_connect, connect("unlisted.test"))
+    assert tunnel.response is None
+    assert addon.recorded == {tunnel.client_conn.id}
+    assert [(e["event"], e["method"], e["host"]) for e in events(addon)] == [
+        ("deny", "CONNECT", "unlisted.test")
+    ]
+
+
+def test_requests_in_such_a_tunnel_are_refused_with_their_method_and_path(addon):
+    tunnel = run(addon.http_connect, connect("unlisted.test"))
+    flow = run(addon.requestheaders, tunnel_request(tunnel))
+    assert flow.response.status_code == 403
+    line = events(addon)[-1]
+    assert (line["event"], line["method"], line["path"]) == ("deny", "GET", "/a/info/refs")
+    assert (line["host"], line["reason"]) == ("unlisted.test", "not in policy")
+    assert "service" not in str(line)
+
+
+@pytest.mark.parametrize("hook", ["requestheaders", "request"])
+def test_nothing_in_such_a_tunnel_is_allowed_whatever_it_names(injecting, hook):
+    tunnel = run(injecting.http_connect, connect("unlisted.test"))
+    flow = tunnel_request(tunnel, host="203.0.113.7")
+    flow.request.headers["host"] = "203.0.113.7"
+    run(getattr(injecting, hook), flow)
+    assert flow.response.status_code == 403
+    assert "differs from the CONNECT destination" in str(events(injecting))
+    assert "x-key" not in flow.request.headers
+
+
+@pytest.mark.parametrize(
+    "target", [("203.0.113.9", 443), ("unlisted.test", 8443), ("[2001:db8::1]", 443)]
+)
+def test_only_names_on_port_443_are_tunnelled_for_recording(addon, target):
+    flow = run(addon.http_connect, connect(*target))
+    assert flow.response.status_code == 403
+    assert not addon.recorded
+
+
+def test_a_denied_name_is_refused_at_the_connect():
+    addon = SourPolicy()
+    addon.policy = Policy(compiled(("subdomain", "example.test", [443]), deny=[("exact", "bad.example.test", None)])
+    )
+    addon.db = RequestDb(new_db(), RUN_ID)
+    flow = run(addon.http_connect, connect("bad.example.test"))
+    assert flow.response.status_code == 403
+    assert not addon.recorded
+    assert events(addon)[-1]["reason"] == "denied by policy"
+
+
+def test_a_connect_inside_a_recorded_tunnel_is_refused(addon):
+    tunnel = run(addon.http_connect, connect("unlisted.test"))
+    nested = run(addon.http_connect, connect("other.test", client_of=tunnel))
+    assert nested.response.status_code == 403
+
+
+def test_no_upstream_tls_is_established_for_a_recorded_tunnel(addon):
+    tunnel = run(addon.http_connect, connect("unlisted.test"))
+    server = types.SimpleNamespace(address=("unlisted.test", 443), sni=None)
+    data = types.SimpleNamespace(
+        context=types.SimpleNamespace(client=tunnel.client_conn, server=server),
+        establish_server_tls_first=True,
+    )
+    addon.tls_clienthello(data)
+    assert data.establish_server_tls_first is False
+
+
+def test_the_tunnel_is_forgotten_when_the_client_leaves(addon):
+    tunnel = run(addon.http_connect, connect("unlisted.test"))
+    addon.client_disconnected(tunnel.client_conn)
+    assert not addon.recorded and not addon.tunnels

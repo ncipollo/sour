@@ -44,7 +44,7 @@ policy host that matched. Bodies, headers and query strings are not logged.
 
 | `reason` | What to do |
 |---|---|
-| `not in policy` | If the user wants it reachable, add an `[[allow]]` rule for the host and port and start a new run. |
+| `not in policy` | For an HTTPS host, the row has the request's `method` and `path`, unless the client rejects the proxy's certificate. If the user wants it reachable, add an `[[allow]]` rule for the host and port and start a new run. |
 | `denied by policy` | A `[[deny]]` rule covers it. Adding an `[[allow]]` rule will not help; ask the user. |
 | `resolves to a denied address` | A listed name leads to an address a `[[deny]]` rule covers. |
 | `method not in policy` | The host is allowed, but not this method. Ask the user before adding it to `methods`. |

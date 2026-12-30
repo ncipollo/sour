@@ -51,9 +51,32 @@ Columns that do not apply are null. `ts` is UTC, ISO 8601. Indexes cover `host`,
 - A request that cannot be recorded, for example because the database stays locked, is refused.
 - Earlier versions wrote `requests.jsonl` in each run folder. Those files are not imported.
 
+## Unlisted hosts
+
+A client that is refused at the `CONNECT` never sends its request, so the log would show only the
+host. For an HTTPS destination that no rule lists, on port 443 and named by a hostname, the proxy
+therefore accepts the `CONNECT` itself, completes TLS with the client, and refuses every request
+inside with `403`. The log has a `deny` row for the `CONNECT` (`status` null) and one for each
+request, with `method`, `path` and `reason` `not in policy`. This is always on.
+
+- Nothing is looked up or connected. The certificate comes from the name the client asked for, and
+  no connection to the real server is made. The `server_connect` hook still refuses any
+  connection.
+- Everything inside such a tunnel is refused, whatever its `Host` header, `:authority` or TLS
+  server name, including a nested `CONNECT`. Nothing is injected. Traffic that is not HTTP is
+  blocked, and a request that is streamed is killed.
+- A client that rejects the proxy's certificate leaves only the `CONNECT` row and `tls_failed`;
+  its path is unknown.
+- Hosts that a `deny` rule covers, addresses, and ports other than 443 are still refused at the
+  `CONNECT`, with no path recorded.
+- The client sees the `403` inside the TLS tunnel, not on the `CONNECT`.
+
 ## What the proxy refuses
 
 - Anything the [policy](policy.md) does not list, with `403`.
+  For an HTTPS host that is not listed at all, the `CONNECT` is accepted on port 443 and TLS is
+  completed with the proxy's certificate, so that each request inside can be recorded with its
+  method and path, and then refused with `403`. See [Unlisted hosts](#unlisted-hosts).
 - A `Host` header, HTTP/2 `:authority` or TLS server name that differs from the destination.
 - A `CONNECT` inside a `CONNECT` tunnel.
 - Raw TCP, UDP and DNS. TLS is always intercepted and never passed through, so an app that pins

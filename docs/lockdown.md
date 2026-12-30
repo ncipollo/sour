@@ -249,3 +249,17 @@ and from reading the Tart 2.43.0 and Softnet 0.26.0 sources.
 
 The virtual network (ARP, DHCP, TCP relay) is new work, tracked in
 [#15](https://github.com/ncipollo/sour/issues/15).
+
+## Unlisted HTTPS hosts are tunnelled locally
+
+To record the paths that a client tries on a host that the policy does not list, the addon accepts
+the `CONNECT` for a name on port 443, answers the TLS handshake with a certificate made for the
+name the client asked for, and refuses every request inside. What keeps this from becoming a
+path to the network:
+
+- `tls_clienthello` sets `establish_server_tls_first` to false for such a client, so TLS is not
+  first established upstream, and `connection_strategy=lazy` opens no connection before a request
+  is allowed. The `server_connect` hook and the guarded resolver refuse any connection anyway.
+- `decide` never allows a request from such a client, whatever its `Host` header, `:authority` or
+  SNI names. Injection happens only for an allowed request.
+- Raw TCP, UDP and DNS stay blocked, and a hook that raises blocks the flow.

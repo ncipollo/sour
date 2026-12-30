@@ -91,6 +91,7 @@ methods = ["GET", "HEAD"]
 
 - Some `allow` rule must cover the method, and no `deny` rule may.
 - `CONNECT` cannot be listed; each request inside a tunnel is checked.
+- A host that no rule lists is refused with `403` inside the tunnel, and the request's method and path are recorded (`sour info logs`).
 - WebSocket messages are not checked, and an upgrade is a `GET`.
 
 ## Paths

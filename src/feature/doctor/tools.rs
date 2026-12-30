@@ -33,6 +33,26 @@ pub(super) fn mitmdump(runner: &dyn CommandRunner) -> CheckResult {
     )
 }
 
+/// Only policies and image definitions that `extends` a repository need `git`.
+pub(super) fn git(runner: &dyn CommandRunner) -> CheckResult {
+    let version = |program| runner.stdout(program, &["--version"]).ok();
+    let Some(output) = version("git") else {
+        return CheckResult::warn(
+            "git",
+            "not available",
+            "needed only to `extends` a repository",
+        );
+    };
+    let found = output.lines().next().unwrap_or_default();
+    let found = found.trim_start_matches("git version ");
+    let gh = if version("gh").is_some() {
+        ", with gh"
+    } else {
+        ""
+    };
+    CheckResult::pass("git", format!("{found}{gh}"))
+}
+
 fn check(runner: &dyn CommandRunner, tool: &Tool) -> CheckResult {
     let name = tool.program;
     let output = match runner.stdout(tool.program, &["--version"]) {

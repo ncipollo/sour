@@ -87,7 +87,7 @@ impl CommandRunner for DetachedRunner {
     }
 }
 
-fn capture(
+pub(crate) fn capture(
     command: &mut Command,
     program: &str,
     scope: Scope,

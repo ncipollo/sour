@@ -10,6 +10,7 @@ use crate::feature::doctor::{self, Context};
 use crate::feature::policy::{self, CompiledPolicy};
 use crate::feature::run::{Env, RunError, RunRequest};
 use crate::feature::secrets::{self, Secret};
+use crate::feature::storage;
 use crate::feature::vm::{Disk, Display, THROWAWAY_PREFIX, ThrowawayName, VmName, Vms};
 use crate::feature::volume::{VolumeMount, Volumes};
 
@@ -47,7 +48,8 @@ impl Plan {
         let source = policy::load(&request.policy)?;
         let policy = policy::compile(&source)?;
         // Like the secrets, before anything is created.
-        let disks = Volumes::new(env.runner, &data_dir).open(&request.volumes)?;
+        let volumes = storage::volumes_dir(&data_dir)?;
+        let disks = Volumes::new(env.runner, volumes).open(&request.volumes)?;
         // Before anything is created, so that a missing secret leaves nothing behind.
         let injected = secrets::resolve(&source.inject, env.variables).await?;
         let vm = ThrowawayName::generate();

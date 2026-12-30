@@ -51,7 +51,7 @@ fn retry<T>(mut action: impl FnMut() -> Result<T, VolumeError>) -> Result<T, Vol
 fn create_formats_an_apfs_image_named_after_the_volume() {
     let dir = tempfile::tempdir().unwrap();
     let runner = FakeDiskutil::default();
-    let volumes = Volumes::new(&runner, dir.path());
+    let volumes = Volumes::new(&runner, dir.path().join("volumes"));
     volumes.create(&name("cache"), size()).unwrap();
 
     let image = dir.path().join("volumes/cache.asif");
@@ -78,7 +78,7 @@ fn a_failed_create_leaves_no_image() {
         fails: true,
         ..FakeDiskutil::default()
     };
-    let volumes = Volumes::new(&runner, dir.path());
+    let volumes = Volumes::new(&runner, dir.path().join("volumes"));
     let error = volumes.create(&name("cache"), size()).unwrap_err();
     assert!(error.to_string().contains("no space"), "{error}");
     assert!(volumes.list().unwrap().is_empty());
@@ -88,7 +88,7 @@ fn a_failed_create_leaves_no_image() {
 fn list_is_by_name_and_shows_what_is_in_use() {
     let dir = tempfile::tempdir().unwrap();
     let runner = FakeDiskutil::default();
-    let volumes = Volumes::new(&runner, dir.path());
+    let volumes = Volumes::new(&runner, dir.path().join("volumes"));
     assert!(volumes.list().unwrap().is_empty());
     for value in ["repos", "cache"] {
         volumes.create(&name(value), size()).unwrap();
@@ -106,7 +106,7 @@ fn list_is_by_name_and_shows_what_is_in_use() {
 fn an_open_volume_cannot_be_opened_or_deleted() {
     let dir = tempfile::tempdir().unwrap();
     let runner = FakeDiskutil::default();
-    let volumes = Volumes::new(&runner, dir.path());
+    let volumes = Volumes::new(&runner, dir.path().join("volumes"));
     volumes.create(&name("cache"), size()).unwrap();
     let disks = retry(|| volumes.open(&[mount("cache:ro")])).unwrap();
     assert!(disks[0].read_only);
@@ -125,7 +125,7 @@ fn an_open_volume_cannot_be_opened_or_deleted() {
 fn delete_keeps_the_volume_unless_confirmed() {
     let dir = tempfile::tempdir().unwrap();
     let runner = FakeDiskutil::default();
-    let volumes = Volumes::new(&runner, dir.path());
+    let volumes = Volumes::new(&runner, dir.path().join("volumes"));
     volumes.create(&name("cache"), size()).unwrap();
     let declined = retry(|| volumes.delete(&name("cache"), || Ok(false)));
     assert!(matches!(declined, Err(VolumeError::NotConfirmed(_))));
@@ -136,7 +136,7 @@ fn delete_keeps_the_volume_unless_confirmed() {
 fn missing_and_repeated_volumes_are_errors() {
     let dir = tempfile::tempdir().unwrap();
     let runner = FakeDiskutil::default();
-    let volumes = Volumes::new(&runner, dir.path());
+    let volumes = Volumes::new(&runner, dir.path().join("volumes"));
     let missing = volumes.open(&[mount("cache")]);
     assert!(matches!(missing, Err(VolumeError::Missing(_))));
     assert!(!dir.path().join("volumes/cache.lock").exists());

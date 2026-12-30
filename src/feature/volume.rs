@@ -13,6 +13,7 @@ use std::io::{self, IsTerminal};
 use crate::feature::command::SystemRunner;
 use crate::feature::data_dir::data_dir;
 use crate::feature::prompt;
+use crate::feature::storage;
 
 pub use error::VolumeError;
 pub use name::{InvalidVolume, VolumeMount, VolumeName};
@@ -44,5 +45,8 @@ pub fn delete(name: &VolumeName, assume_yes: bool) -> Result<(), VolumeError> {
 
 fn host_volumes() -> Result<Volumes<'static>, VolumeError> {
     let data_dir = data_dir().ok_or(VolumeError::NoHome)?;
-    Ok(Volumes::new(&SystemRunner, &data_dir))
+    Ok(Volumes::new(
+        &SystemRunner,
+        storage::volumes_dir(&data_dir)?,
+    ))
 }

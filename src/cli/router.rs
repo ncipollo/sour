@@ -6,9 +6,13 @@ use crate::cli::doctor::{self, DoctorArgs};
 use crate::cli::image::{self, ImageArgs};
 use crate::cli::info::{self, InfoArgs};
 use crate::cli::policy::{self, PolicyArgs};
+use crate::cli::report;
 use crate::cli::run::{self, RunArgs};
 use crate::cli::setup;
+use crate::cli::storage::{self, StorageArgs};
 use crate::cli::volume::{self, VolumeArgs};
+use crate::feature::data_dir::data_dir;
+use crate::feature::storage as locations;
 
 #[derive(Parser)]
 #[command(name = "sour", version, about)]
@@ -29,6 +33,8 @@ enum Command {
     Image(ImageArgs),
     /// Manage disk volumes that outlive runs.
     Volume(VolumeArgs),
+    /// Choose where images, VMs and volumes are kept.
+    Storage(StorageArgs),
     /// Work with network policy files.
     Policy(PolicyArgs),
     /// Print documentation for agents: how to set up and use sour.
@@ -42,14 +48,36 @@ pub fn run() -> ExitCode {
 }
 
 fn route(cli: Cli) -> ExitCode {
-    match cli.command {
+    if cli.command.uses_storage() {
+        // SAFETY: nothing has started a thread yet.
+        let activated = unsafe { locations::activate(data_dir().as_deref()) };
+        if activated.is_err() {
+            return report(activated);
+        }
+    }
+    dispatch(cli.command)
+}
+
+fn dispatch(command: Command) -> ExitCode {
+    match command {
         Command::Run(args) => run::run(args),
         Command::Setup => setup::run(),
         Command::Doctor(args) => doctor::run(args),
         Command::Image(args) => image::run(args),
         Command::Volume(args) => volume::run(args),
+        Command::Storage(args) => storage::run(args),
         Command::Policy(args) => policy::run(args),
         Command::Info(args) => info::run(args),
+    }
+}
+
+impl Command {
+    /// Whether it touches images, VMs or volumes, and so needs the storage location.
+    fn uses_storage(&self) -> bool {
+        matches!(
+            self,
+            Self::Run(_) | Self::Setup | Self::Doctor(_) | Self::Image(_) | Self::Volume(_)
+        )
     }
 }
 
@@ -78,6 +106,9 @@ mod tests {
                 "sour", "run", "--policy", "p.toml", "--volume", "a", "--volume", "b:ro",
             ],
             &["sour", "policy", "check", "policy.toml"],
+            &["sour", "storage", "set", "/Volumes/drive/sour"],
+            &["sour", "storage", "show"],
+            &["sour", "storage", "reset"],
             &["sour", "info"],
             &["sour", "info", "run"],
             &["sour", "instructions"],

@@ -21,7 +21,8 @@ sour volume delete cache --yes
   up what is written to it.
 - Add `:ro` to attach a volume read-only. Repeat `--volume` for more than one.
 - One run at a time can use a volume, read-only or not.
-- Images are in `~/Library/Application Support/sour/volumes/`.
+- Images are in `~/Library/Application Support/sour/volumes/`, or in `volumes/` under the location
+  saved with `sour storage set` (`sour info image`).
 
 ## In the VM
 

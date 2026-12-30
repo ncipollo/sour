@@ -14,6 +14,7 @@ image, logs every request, and deletes the VM afterwards. No root or `sudo` is n
 | `sour policy check <file>` | Validate a network policy | `sour info policy` |
 | `sour run --policy <file>` | Run a VM behind the policy | `sour info run` |
 | `sour volume create\|list\|delete` | Manage disks that outlive runs | `sour info volume` |
+| `sour storage set\|show\|reset` | Keep images, VMs and volumes elsewhere | `sour info image` |
 | `sour info [topic]` | Print this documentation (alias `sour instructions`) | |
 
 ## Workflow, from a fresh Mac

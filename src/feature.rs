@@ -13,6 +13,7 @@ pub mod proxy;
 pub mod run;
 pub mod secrets;
 pub mod setup;
+pub mod storage;
 pub mod vm;
 pub mod volume;
 pub mod watchdog;

@@ -1,4 +1,4 @@
-//! The images in `<data dir>/volumes`.
+//! The images in the volumes directory.
 
 #[cfg(test)]
 mod tests;
@@ -30,11 +30,8 @@ pub struct Volumes<'a> {
 }
 
 impl<'a> Volumes<'a> {
-    pub fn new(runner: &'a dyn CommandRunner, data_dir: &Path) -> Self {
-        Self {
-            runner,
-            dir: data_dir.join("volumes"),
-        }
+    pub fn new(runner: &'a dyn CommandRunner, dir: PathBuf) -> Self {
+        Self { runner, dir }
     }
 
     pub fn create(&self, name: &VolumeName, size: Size) -> Result<(), VolumeError> {

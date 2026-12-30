@@ -3,6 +3,7 @@ use std::fmt;
 use std::io;
 
 use crate::feature::command::CommandError;
+use crate::feature::storage::StorageError;
 use crate::feature::volume::VolumeName;
 
 #[derive(Debug)]
@@ -15,6 +16,7 @@ pub enum VolumeError {
     NotConfirmed(VolumeName),
     NoHome,
     Command(CommandError),
+    Storage(StorageError),
     Io(io::Error),
 }
 
@@ -34,6 +36,7 @@ impl fmt::Display for VolumeError {
             ),
             Self::NoHome => write!(f, "no home directory; set HOME"),
             Self::Command(error) => error.fmt(f),
+            Self::Storage(error) => error.fmt(f),
             Self::Io(error) => write!(f, "cannot manage the volume: {error}"),
         }
     }
@@ -50,5 +53,11 @@ impl From<CommandError> for VolumeError {
 impl From<io::Error> for VolumeError {
     fn from(error: io::Error) -> Self {
         Self::Io(error)
+    }
+}
+
+impl From<StorageError> for VolumeError {
+    fn from(error: StorageError) -> Self {
+        Self::Storage(error)
     }
 }

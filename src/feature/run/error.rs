@@ -7,6 +7,7 @@ use crate::feature::network::NetworkError;
 use crate::feature::policy::PolicyError;
 use crate::feature::proxy::ProxyError;
 use crate::feature::secrets::SecretError;
+use crate::feature::storage::StorageError;
 use crate::feature::vm::InvalidVmName;
 use crate::feature::vm::tart::TartError;
 use crate::feature::volume::VolumeError;
@@ -21,6 +22,7 @@ pub enum RunError {
     Proxy(ProxyError),
     Tart(TartError),
     Volume(VolumeError),
+    Storage(StorageError),
     Network(NetworkError),
     /// A file or process the run needs could not be created.
     Start(io::Error),
@@ -51,6 +53,7 @@ impl RunError {
             Self::Proxy(error) => Some(error),
             Self::Tart(error) => Some(error),
             Self::Volume(error) => Some(error),
+            Self::Storage(error) => Some(error),
             Self::Network(error) => Some(error),
             _ => None,
         }
@@ -116,4 +119,5 @@ wraps!(Name, InvalidVmName);
 wraps!(Proxy, ProxyError);
 wraps!(Tart, TartError);
 wraps!(Volume, VolumeError);
+wraps!(Storage, StorageError);
 wraps!(Network, NetworkError);

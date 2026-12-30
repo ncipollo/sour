@@ -26,6 +26,8 @@ out: read [what is enforced](#how-it-works-and-what-it-protects-against) and the
 - Disk space for the golden image: the download is about 34 GB for `base` and 70 GB for `xcode`
   (less for some older [macOS versions](docs/image.md#macos-versions)).
 
+To keep the images on an external drive instead, see [`sour storage`](#sour-storage).
+
 No root, `sudo` rule or firewall change is needed.
 
 ## Install
@@ -122,7 +124,7 @@ including an interrupt, and 2 for bad arguments.
 
 ### `sour volume`
 
-A volume is a disk image on your Mac that outlives runs, for caches, checkouts and build output.
+A volume is a disk image on your Mac, or in the [storage location](#sour-storage), that outlives runs, for caches, checkouts and build output.
 
 ```sh
 sour volume create cache --size 50G
@@ -137,6 +139,27 @@ unless given `--yes`. One run at a time can use a volume. Creating one needs mac
 A volume carries whatever a run leaves on it, including anything malicious, into later runs, which
 may have a broader policy. Keep separate volumes for separate levels of trust, or attach with `:ro`.
 See [docs/volume.md](docs/volume.md).
+
+### `sour storage`
+
+Images, VMs and volumes are on the internal disk unless you choose another place, such as a folder on
+an external APFS drive:
+
+```sh
+sour storage set /Volumes/Drive/sour   # saved for every later command
+sour image build                       # builds on the drive
+sour storage show
+sour storage reset                     # back to the defaults
+```
+
+- `set` moves nothing. Images and volumes made before stay where they were, and are seen again after
+  `reset`.
+- When the location is not there, such as with the drive unplugged, `run`, `image build`, `doctor`,
+  `setup` and `volume` fail and name it. They never fall back to the default.
+- A saved location overrides `TART_HOME`.
+- The CA, image passwords and run logs stay on your Mac, so a drive is not portable to another Mac.
+  Image passwords are filed by image name, so building the same name in a second location replaces
+  the password file of the first.
 
 ### `sour image build`
 

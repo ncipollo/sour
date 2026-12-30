@@ -8,6 +8,7 @@ use crate::feature::doctor::PreflightError;
 use crate::feature::network::NetworkError;
 use crate::feature::policy::PolicyError;
 use crate::feature::proxy::ProxyError;
+use crate::feature::repo::RepoError;
 use crate::feature::vm::InvalidVmName;
 
 #[derive(Debug)]
@@ -32,6 +33,8 @@ pub enum ImageError {
     Definition(String),
     /// Its rules are.
     Rules(PolicyError),
+    /// The repository it extends cannot be used.
+    Repo(RepoError),
     /// Something it installs failed.
     Step {
         label: String,
@@ -53,6 +56,7 @@ impl fmt::Display for ImageError {
             Self::Read { path, source } => write!(f, "cannot read {path:?}: {source}"),
             Self::Definition(reason) => write!(f, "invalid image definition: {reason}"),
             Self::Rules(error) => write!(f, "invalid image definition: {error}"),
+            Self::Repo(error) => write!(f, "{error}"),
             Self::Step { label, reason } => write!(f, "{label} failed: {reason}"),
         }
     }
@@ -81,6 +85,12 @@ impl From<NetworkError> for ImageError {
 impl From<InvalidVmName> for ImageError {
     fn from(error: InvalidVmName) -> Self {
         Self::Name(error)
+    }
+}
+
+impl From<RepoError> for ImageError {
+    fn from(error: RepoError) -> Self {
+        Self::Repo(error)
     }
 }
 

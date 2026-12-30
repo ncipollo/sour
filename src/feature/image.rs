@@ -12,20 +12,21 @@ mod install;
 mod script_tests;
 
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde::Deserialize;
 
 use crate::feature::doctor::{self, Context};
 use crate::feature::interrupt;
+use crate::feature::repo::Refresh;
 
 pub use boot::boot;
 pub use ca::ensure_ca;
 pub use error::ImageError;
 pub use install::install;
 
-use definition::Definition;
+use definition::{Definition, Shared};
 
 const SCRIPT: &str = include_str!("../../scripts/build-image.sh");
 
@@ -78,6 +79,8 @@ pub struct BuildOptions {
     pub assume_yes: bool,
     /// What to install. It names the image and its upstream, in place of the fields above.
     pub definition: Option<PathBuf>,
+    /// Use the cached copy of a repository the definition extends.
+    pub offline: bool,
 }
 
 impl BuildOptions {
@@ -96,11 +99,16 @@ impl BuildOptions {
 
     /// Takes the name and upstream from the definition file, which is checked in full here so
     /// that a mistake in it shows before anything is downloaded.
-    fn resolve(&self) -> Result<Vec<String>, ImageError> {
+    fn resolve(&self, data_dir: Option<&Path>) -> Result<Vec<String>, ImageError> {
         let Some(path) = &self.definition else {
             return Ok(self.script_args());
         };
-        let definition = Definition::load(path)?;
+        let shared = Shared {
+            data_dir,
+            refresh: Refresh::offline(self.offline),
+            commit: None,
+        };
+        let definition = Definition::load(path, &shared)?;
         let resolved = Self {
             flavor: definition.flavor,
             os: definition.os,
@@ -112,13 +120,18 @@ impl BuildOptions {
             .ok_or_else(|| ImageError::Definition("its path is not valid UTF-8".to_owned()))?;
         let mut args = resolved.script_args();
         args.extend(["--definition".to_owned(), path.to_owned()]);
+        if let Some(checkout) = &definition.checkout {
+            eprintln!("sour: using {}", checkout.describe());
+            // So that the install step reads what was read here.
+            args.extend(["--base-commit".to_owned(), checkout.commit().to_owned()]);
+        }
         Ok(args)
     }
 }
 
 /// Runs the prerequisite checks and then the build script.
 pub fn build(context: &Context, options: &BuildOptions) -> Result<(), ImageError> {
-    let args = options.resolve()?;
+    let args = options.resolve(context.data_dir.as_deref())?;
     doctor::require_for_image_build(context)?;
     let sour = env::current_exe().map_err(ImageError::Start)?;
     let mut script = Command::new("bash");
@@ -149,7 +162,7 @@ mod tests {
             ..BuildOptions::default()
         };
         assert_eq!(
-            options.resolve().unwrap(),
+            options.resolve(None).unwrap(),
             [
                 "--flavor",
                 "xcode",
@@ -175,6 +188,7 @@ mod tests {
             name: Some("mine".to_owned()),
             assume_yes: true,
             definition: None,
+            offline: false,
         };
         assert_eq!(
             options.script_args(),

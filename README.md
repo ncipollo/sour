@@ -196,6 +196,7 @@ license does not allow redistributing it.
 | `--name <name>` | `sour-golden-<flavor>` | Name of the local image. For another version, `sour-golden-<os>-<flavor>`. |
 | `--yes` | off | Replace an existing image without asking. |
 | `--file <file>` | none | Build from an [image definition](#image-definitions). Not with `--flavor`, `--os` or `--name`. |
+| `--offline` | off | With `--file`: use the cached copy of a repository the definition extends. |
 
 Exit status is 0 on success, 1 on failure and 2 for bad arguments.
 
@@ -230,6 +231,9 @@ The image is provisioned offline as usual, then booted again behind the proxy, w
 and each script run as `admin`. Only what the file's `allow` and `deny` rules permit can be reached,
 and nothing can be [injected](#keeping-api-keys-out-of-the-vm), so private repositories do not work.
 If a step fails, the existing image stays as it was. See [docs/image.md](docs/image.md#image-definitions).
+
+A definition can [build on a shared one](docs/image.md#extending-a-shared-definition) from a git
+repository with `extends = "owner/repo"`.
 
 **A definition's scripts decide what every later run of the image starts with.** Read one you did
 not write before building it.

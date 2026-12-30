@@ -15,7 +15,9 @@ use crate::feature::policy::compile::{check_rules, compile_host};
 use crate::feature::policy::host::Host;
 use crate::feature::policy::include::merge;
 use crate::feature::policy::load::{load, read};
-use crate::feature::policy::{Injection, MatchKind, Policy, PolicyError, VERSION, compile};
+use crate::feature::policy::{
+    DenyRule, Injection, MatchKind, Policy, PolicyError, Rule, VERSION, compile,
+};
 use crate::feature::repo::{Checkout, GitRunner, Refresh, Repos};
 
 /// A policy with everything it includes and extends merged in.
@@ -88,14 +90,12 @@ fn load_base(checkout: &Checkout) -> Result<Policy, PolicyError> {
 
 /// Puts `local` on top of `base`. Also returns the hosts whose injection had to go.
 fn overlay(mut base: Policy, mut local: Policy) -> (Policy, Vec<String>) {
-    let replaced = hosts(&local);
-    let kept = |pattern: &str| host_of(pattern).is_none_or(|host| !replaced.contains(&host));
-    base.allow.retain(|rule| kept(&rule.host));
-    base.deny.retain(|rule| kept(&rule.host));
+    let replaced = override_rules(
+        (&mut base.allow, &mut base.deny),
+        (mem::take(&mut local.allow), mem::take(&mut local.deny)),
+    );
     base.inject
         .retain(|theirs| !local.inject.iter().any(|ours| same_header(ours, theirs)));
-    base.allow.append(&mut local.allow);
-    base.deny.append(&mut local.deny);
     let dropped = drop_uncovered(&mut base, &replaced);
     base.inject.append(&mut local.inject);
     base.env.append(&mut local.env);
@@ -105,16 +105,29 @@ fn overlay(mut base: Policy, mut local: Policy) -> (Policy, Vec<String>) {
     (base, dropped)
 }
 
+/// Hosts that local rules took over from a base.
+pub(crate) type Replaced = BTreeSet<(MatchKind, String)>;
+
+/// Adds the local rules to the base's, after dropping every base rule for a host that a local rule
+/// names.
+pub(crate) fn override_rules(
+    (allow, deny): (&mut Vec<Rule>, &mut Vec<DenyRule>),
+    (mut local_allow, mut local_deny): (Vec<Rule>, Vec<DenyRule>),
+) -> Replaced {
+    let ours = local_allow.iter().map(|rule| &rule.host);
+    let ours = ours.chain(local_deny.iter().map(|rule| &rule.host));
+    let replaced: Replaced = ours.filter_map(|host| host_of(host)).collect();
+    let kept = |pattern: &str| host_of(pattern).is_none_or(|host| !replaced.contains(&host));
+    allow.retain(|rule| kept(&rule.host));
+    deny.retain(|rule| kept(&rule.host));
+    allow.append(&mut local_allow);
+    deny.append(&mut local_deny);
+    replaced
+}
+
 /// A host pattern in its normalized form. `None` for a bad one, which `compile` will report.
 fn host_of(pattern: &str) -> Option<(MatchKind, String)> {
     compile_host(pattern).ok()
-}
-
-/// The hosts a policy has rules for.
-fn hosts(policy: &Policy) -> BTreeSet<(MatchKind, String)> {
-    let allow = policy.allow.iter().map(|rule| &rule.host);
-    let deny = policy.deny.iter().map(|rule| &rule.host);
-    allow.chain(deny).filter_map(|host| host_of(host)).collect()
 }
 
 fn same_header(ours: &Injection, theirs: &Injection) -> bool {
@@ -123,7 +136,7 @@ fn same_header(ours: &Injection, theirs: &Injection) -> bool {
 
 /// Removes the base's injections into hosts that lost their `allow` rule to a local one. Without
 /// this, denying such a host would make the policy invalid.
-fn drop_uncovered(merged: &mut Policy, replaced: &BTreeSet<(MatchKind, String)>) -> Vec<String> {
+fn drop_uncovered(merged: &mut Policy, replaced: &Replaced) -> Vec<String> {
     let allow = Policy {
         allow: mem::take(&mut merged.allow),
         ..empty()

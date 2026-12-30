@@ -1,6 +1,17 @@
 use std::fs;
+use std::path::PathBuf;
 
 use super::*;
+use crate::feature::command::{CommandRunner, SystemRunner};
+
+fn load(path: &Path, data_dir: &Path) -> Result<Definition, ImageError> {
+    let shared = Shared {
+        data_dir: Some(data_dir),
+        refresh: Refresh::Fetch,
+        commit: None,
+    };
+    Definition::load(path, &shared)
+}
 
 fn text(body: &str) -> String {
     format!("version = 1\nname = \"dev\"\n{body}")
@@ -62,8 +73,111 @@ fn scripts_are_found_beside_the_file() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("image.toml");
     fs::write(&file, text("scripts = ['setup.sh']")).unwrap();
-    let message = Definition::load(&file).unwrap_err().to_string();
+    let message = load(&file, dir.path()).unwrap_err().to_string();
     assert!(message.contains("setup.sh"), "{message}");
     fs::write(dir.path().join("setup.sh"), "echo hi").unwrap();
-    assert_eq!(Definition::load(&file).unwrap().steps[0].script, "echo hi");
+    assert_eq!(load(&file, dir.path()).unwrap().steps[0].script, "echo hi");
+}
+
+/// Commits everything in `origin`, making it a repository first.
+fn commit(origin: &Path) {
+    let run = |args: &[&str]| {
+        let base = [
+            "-C",
+            origin.to_str().unwrap(),
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgsign=false",
+        ];
+        SystemRunner
+            .stdout("git", &[&base[..], args].concat())
+            .unwrap();
+    };
+    run(&["init", "--quiet", "--initial-branch=main"]);
+    run(&["add", "--all"]);
+    run(&["commit", "--quiet", "--allow-empty", "--message", "change"]);
+}
+
+/// A repository with a definition, and a local file that extends it.
+fn extending(base: &str, local: &str) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let origin = dir.path().join("origin");
+    fs::create_dir_all(origin.join("img")).unwrap();
+    fs::write(
+        origin.join("sour.toml"),
+        "version = 1\nimage = 'img/image.toml'",
+    )
+    .unwrap();
+    fs::write(origin.join("img/image.toml"), base).unwrap();
+    fs::write(origin.join("img/base.sh"), "echo base").unwrap();
+    commit(&origin);
+    let file = dir.path().join("image.toml");
+    let url = format!("file://{}", origin.display());
+    let text = format!("version = 1\nextends = '{url}'\n{local}");
+    fs::write(&file, text).unwrap();
+    fs::write(dir.path().join("local.sh"), "echo local").unwrap();
+    (dir, file)
+}
+
+const BASE: &str = "version = 1
+name = 'base'
+flavor = 'xcode'
+os = 'tahoe'
+packages = ['jq', 'gh']
+scripts = ['base.sh']
+[[allow]]
+host = 'a.com'
+[[allow]]
+host = 'b.com'
+";
+
+#[test]
+fn a_local_file_builds_on_the_repository_definition() {
+    let (dir, file) = extending(
+        BASE,
+        "os = 'sonoma'\npackages = ['gh', 'rg']\nscripts = ['local.sh']\n\
+         [[allow]]\nhost = 'a.com'\nmethods = ['GET']\n",
+    );
+    let definition = load(&file, &dir.path().join("data")).unwrap();
+    assert_eq!(definition.name, "base");
+    assert_eq!(definition.flavor, Flavor::Xcode);
+    assert_eq!(definition.os, Os::Sonoma);
+    let scripts: Vec<&str> = definition.steps.iter().map(|s| s.script.as_str()).collect();
+    assert!(scripts[0].contains("brew install 'jq' 'gh' 'rg'\n"));
+    assert_eq!(scripts[1..], ["echo base", "echo local"]);
+    let hosts: Vec<&str> = definition.policy.allow.iter().map(|r| &*r.host).collect();
+    assert_eq!(hosts, ["b.com", "a.com"]);
+}
+
+#[test]
+fn a_pinned_commit_is_read_again_after_the_repository_moves_on() {
+    let (dir, file) = extending(BASE, "");
+    let data = dir.path().join("data");
+    let first = load(&file, &data).unwrap().checkout.unwrap();
+    let origin = dir.path().join("origin");
+    fs::write(origin.join("img/base.sh"), "echo new").unwrap();
+    commit(&origin);
+    load(&file, &data).unwrap();
+    let shared = Shared {
+        data_dir: Some(&data),
+        refresh: Refresh::Offline,
+        commit: Some(first.commit()),
+    };
+    let again = Definition::load(&file, &shared).unwrap();
+    assert_eq!(again.steps.last().unwrap().script, "echo base");
+}
+
+#[test]
+fn the_base_cannot_extend_or_reach_outside() {
+    for (base, expected) in [
+        ("version = 1\nextends = 'a/b'", "cannot use `extends`"),
+        ("version = 1\nscripts = ['../../local.sh']", "local.sh"),
+    ] {
+        let (dir, file) = extending(base, "name = 'x'");
+        let error = load(&file, &dir.path().join("data")).unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
+    }
 }

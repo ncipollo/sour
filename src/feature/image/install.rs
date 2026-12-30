@@ -3,7 +3,7 @@
 #[cfg(test)]
 mod tests;
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -13,10 +13,11 @@ use tokio::time;
 use crate::feature::command::{CommandRunner, DetachedRunner};
 use crate::feature::data_dir::{self, data_dir};
 use crate::feature::image::ImageError;
-use crate::feature::image::definition::{Definition, Step};
+use crate::feature::image::definition::{Definition, Shared, Step};
 use crate::feature::machine::{Machine, Network, SystemMachine, Vm};
 use crate::feature::proxy::mitmdump::{Mitmdump, any_loopback_port};
 use crate::feature::proxy::{Proxy, ProxyConfig, ProxyHandle};
+use crate::feature::repo::{Checkout, Refresh};
 use crate::feature::vm::{Display, RunOptions, VmName, Vms};
 
 /// How long the guest gets to answer, and to shut down.
@@ -24,12 +25,19 @@ const BOOT_TIMEOUT: Duration = Duration::from_secs(300);
 /// The guest agent answers before the login session has settled.
 const SETTLE: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 10 });
 
-/// Runs the definition's steps in the VM `name`, and shuts it down.
-pub fn install(name: &str, definition: &Path) -> Result<(), ImageError> {
+/// Runs the definition's steps in the VM `name`, and shuts it down. `base_commit` is the commit
+/// of the extended repository that the build started from.
+pub fn install(name: &str, definition: &Path, base_commit: Option<&str>) -> Result<(), ImageError> {
     let name = VmName::new(name)?;
-    let definition = Definition::load(definition)?;
     let data_dir = data_dir().ok_or(ImageError::NoHome)?;
+    let shared = Shared {
+        data_dir: Some(&data_dir),
+        refresh: Refresh::Offline,
+        commit: base_commit,
+    };
+    let definition = Definition::load(definition, &shared)?;
     let log_dir = data_dir::new_log_dir(&data_dir, "image-build").map_err(ImageError::Start)?;
+    record(&log_dir, definition.checkout.as_ref())?;
     let setup = Setup {
         name,
         definition,
@@ -38,6 +46,15 @@ pub fn install(name: &str, definition: &Path) -> Result<(), ImageError> {
     };
     let runtime = Runtime::new().map_err(ImageError::Start)?;
     runtime.block_on(setup.run(&Mitmdump::default(), &SystemMachine, &DetachedRunner))
+}
+
+/// Keeps which commit of a repository the build used.
+fn record(log_dir: &Path, checkout: Option<&Checkout>) -> Result<(), ImageError> {
+    let Some(checkout) = checkout else {
+        return Ok(());
+    };
+    let line = format!("{}\n", checkout.full_name());
+    fs::write(log_dir.join("extends.txt"), line).map_err(ImageError::Start)
 }
 
 struct Setup {

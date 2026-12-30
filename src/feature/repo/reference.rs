@@ -49,6 +49,14 @@ impl Reference {
         })
     }
 
+    /// The same repository at `commit`, to read again exactly what was read before.
+    pub fn pinned(&self, commit: &str) -> Self {
+        Self {
+            location: self.location.clone(),
+            revision: Some(commit.to_owned()),
+        }
+    }
+
     /// What to hand `git clone`.
     pub(super) fn url(&self) -> String {
         match &self.location {

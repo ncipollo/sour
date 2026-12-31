@@ -92,7 +92,10 @@ mod tests {
             ("version = 2", "unsupported policy version 2"),
             ("version = 1\n[[allow", "line 2"),
             ("version = 1\ninclude = ['x.toml']", "cannot include others"),
-            ("version = 1\n[[deny]]\nhost = '*'", "malformed wildcard"),
+            (
+                "version = 1\n[[deny]]\nhost = '*'",
+                "cannot be in a `deny` rule",
+            ),
             (
                 "version = 1\n[env]\n'1' = ''",
                 "invalid environment variable",
@@ -109,7 +112,7 @@ mod tests {
 
     #[test]
     fn errors_in_the_top_file_of_a_split_policy_name_it() {
-        let top = "version = 1\ninclude = ['part.toml']\n[[allow]]\nhost = '*'";
+        let top = "version = 1\ninclude = ['part.toml']\n[[allow]]\nhost = '**'";
         let message = message(top, &[("part.toml", "version = 1")]);
         assert!(message.contains("top.toml"), "{message}");
     }

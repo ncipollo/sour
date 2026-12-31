@@ -195,6 +195,8 @@ def reaches(rule, host, port):
     """Whether the rule is about this host and port."""
     if rule.ports is not None and port not in rule.ports:
         return False
+    if rule.kind == "any":
+        return isinstance(host, str)  # Names only, never an address.
     if rule.kind == "subdomain":
         return isinstance(host, str) and host.endswith("." + rule.host)
     return host == rule.host
@@ -218,9 +220,15 @@ class Policy:
         if set(rule) != {"match", "host", "ports", "methods", "paths"}:
             raise ValueError("unexpected keys in a rule")
         kind, host, ports = rule["match"], parse_host(rule["host"]), rule["ports"]
-        expected = {"exact": str, "subdomain": str, "ip": ipaddress._BaseAddress}
-        if not isinstance(host, expected[kind]):
-            raise ValueError("invalid host in a rule")
+        if kind == "any":
+            # Only an `allow` rule may name every host.
+            if any_port or rule["host"] != "*":
+                raise ValueError("invalid host in a rule")
+            host = "*"
+        else:
+            expected = {"exact": str, "subdomain": str, "ip": ipaddress._BaseAddress}
+            if not isinstance(host, expected[kind]):
+                raise ValueError("invalid host in a rule")
         every_port = any_port and ports is None
         if not every_port and (
             not ports or not all(type(p) is int and 0 < p < 65536 for p in ports)

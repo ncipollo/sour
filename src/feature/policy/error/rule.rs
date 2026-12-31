@@ -6,6 +6,7 @@ pub enum RuleError {
     EmptyHost,
     InvalidHost(String),
     InvalidWildcard(String),
+    DenyAll,
     NoPorts(String),
     InvalidPort { host: String, port: i64 },
     NoMethods(String),
@@ -22,7 +23,11 @@ impl fmt::Display for RuleError {
             Self::InvalidHost(host) => write!(f, "invalid host {host:?}"),
             Self::InvalidWildcard(host) => write!(
                 f,
-                "malformed wildcard {host:?}; only `*.` before a name of two or more labels is allowed"
+                "malformed wildcard {host:?}; use `*` alone, or `*.` before a name of two or more labels"
+            ),
+            Self::DenyAll => write!(
+                f,
+                "host \"*\" cannot be in a `deny` rule; without an `allow` rule everything is denied"
             ),
             Self::NoPorts(host) => write!(f, "host {host:?} has an empty `ports` list"),
             Self::InvalidPort { host, port } => {

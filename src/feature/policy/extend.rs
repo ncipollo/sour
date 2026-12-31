@@ -151,7 +151,7 @@ fn drop_uncovered(merged: &mut Policy, replaced: &Replaced) -> Vec<String> {
             return true;
         };
         let covered =
-            Host::parse(&name).is_some_and(|host| compiled.iter().any(|rule| rule.covers(&host)));
+            Host::parse(&name).is_some_and(|host| compiled.iter().any(|rule| rule.names(&host)));
         if covered || !replaced.contains(&(kind, name.clone())) {
             return true;
         }

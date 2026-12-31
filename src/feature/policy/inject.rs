@@ -71,10 +71,10 @@ fn compile_injection(
 // A wildcard could hand a key to a subdomain someone else controls.
 fn compile_exact_host(pattern: &str, allow: &[CompiledRule]) -> Result<String, PolicyError> {
     let (kind, host) = compile_host(pattern)?;
-    if kind == MatchKind::Subdomain {
+    if kind != MatchKind::Exact && kind != MatchKind::Ip {
         return Err(InjectError::Wildcard(pattern.to_owned()).into());
     }
-    let allowed = Host::parse(&host).is_some_and(|host| allow.iter().any(|r| r.covers(&host)));
+    let allowed = Host::parse(&host).is_some_and(|host| allow.iter().any(|r| r.names(&host)));
     if !allowed {
         return Err(InjectError::NotAllowed(host).into());
     }
@@ -145,6 +145,14 @@ mod tests {
             let message = compile_with(&[rule]).unwrap_err().to_string();
             assert!(message.contains(expected), "{rule:?}: {message}");
         }
+    }
+
+    #[test]
+    fn a_bare_wildcard_does_not_name_a_host_to_inject_into() {
+        let text = "version = 1\n[[allow]]\nhost = '*'\n\
+            [[inject]]\nhost = 'a.com'\nheader = 'X'\nvalue = '${{env:KEY}}'\n";
+        let message = compile(&parse(text).unwrap()).unwrap_err().to_string();
+        assert!(message.contains("no `allow` rule"), "{message}");
     }
 
     #[test]

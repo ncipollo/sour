@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "allow": [
+    {
+      "match": "any",
+      "host": "*",
+      "ports": [
+        443
+      ],
+      "methods": null,
+      "paths": null
+    },
+    {
+      "match": "exact",
+      "host": "plain.example.com",
+      "ports": [
+        80
+      ],
+      "methods": null,
+      "paths": null
+    },
+    {
+      "match": "ip",
+      "host": "203.0.113.7",
+      "ports": [
+        443
+      ],
+      "methods": null,
+      "paths": null
+    }
+  ],
+  "deny": [
+    {
+      "match": "exact",
+      "host": "amazon.com",
+      "ports": null,
+      "methods": null,
+      "paths": null
+    },
+    {
+      "match": "subdomain",
+      "host": "amazon.com",
+      "ports": null,
+      "methods": null,
+      "paths": null
+    },
+    {
+      "match": "exact",
+      "host": "api.example.com",
+      "ports": null,
+      "methods": [
+        "DELETE"
+      ],
+      "paths": null
+    }
+  ],
+  "inject": []
+}

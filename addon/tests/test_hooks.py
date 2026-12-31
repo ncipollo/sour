@@ -1,6 +1,8 @@
 import asyncio
+import io
 import ipaddress
 import json
+import sqlite3
 
 import pytest
 from mitmproxy.test import tflow
@@ -277,10 +279,13 @@ def test_bad_values_are_rejected_without_quoting_them(data):
     assert "hunter2" not in str(error.value)
 
 
-@pytest.mark.parametrize("hook", ["requestheaders", "request", "http_connect"])
+@pytest@pytest.mark.parametrize("hook", ["requestheaders", "request", "http_connect"])
 def test_a_request_that_cannot_be_recorded_stays_blocked(addon, hook):
     addon.db.connection.close()
-    flow = run(getattr(addon, hook), request_to("203.0.113.7"))
+    flow = request_to("203.0.113.8")
+    # The hook reports the failure, and the request is blocked all the same.
+    with pytest.raises(sqlite3.ProgrammingError):
+        run(getattr(addon, hook), flow)
     assert flow.response is not None and flow.response.status_code == 403
 
 

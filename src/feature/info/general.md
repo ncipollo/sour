@@ -11,6 +11,7 @@ image, logs every request, and deletes the VM afterwards. No root or `sudo` is n
 | `sour setup` | Install or upgrade Tart and mitmproxy | `sour info setup` |
 | `sour doctor` | Check the prerequisites | `sour info setup` |
 | `sour image build` | Build the golden VM image | `sour info image` |
+| `sour logs runs\|summary\|search` | Query what the proxy allowed and denied | `sour info logs` |
 | `sour policy check <file>` | Validate a network policy | `sour info policy` |
 | `sour run --policy <file>` | Run a VM behind the policy | `sour info run` |
 | `sour volume create\|list\|delete` | Manage disks that outlive runs | `sour info volume` |

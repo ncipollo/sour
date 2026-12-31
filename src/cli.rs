@@ -4,6 +4,7 @@
 pub mod doctor;
 pub mod image;
 pub mod info;
+pub mod logs;
 pub mod policy;
 pub mod router;
 pub mod run;

@@ -25,6 +25,22 @@ sqlite3 "$db" "SELECT r.image, q.host, q.port, q.reason, COUNT(*) FROM requests 
 sqlite3 "$db" "SELECT ts, method, host, path FROM requests WHERE run_id = '<id>' ORDER BY id"
 ```
 
+## `sour logs`
+
+Ask before writing SQL. `sour logs runs` lists runs with their image and policy; `sour logs summary`
+groups requests by host, method and path with counts; `sour logs search` lists them. All take
+`--json`, `--limit` (default 100; stderr says when output was cut) and filters `--run`, `--image`,
+`--host` (exact, or `*.domain`), `--path` (exact, or a prefix ending in `/*`), `--method`,
+`--outcome allowed|denied`, `--since` and `--until` (UTC). The image filter also matches the image
+a run saved, and a reused name matches every run that used it. An HTTPS request shows once, not
+once for its `CONNECT` too; `--connects` shows both. Escape sequences in hosts and paths are
+escaped in text output.
+
+```sh
+sour logs summary --outcome denied --image dev --since 2026-12-30
+sour logs search --run sour-run-1234-ab --host '*.github.com' --json
+```
+
 ## Events
 
 The `event` column of `requests`:

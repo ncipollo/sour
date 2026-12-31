@@ -24,7 +24,8 @@ image, logs every request, and deletes the VM afterwards. No root or `sudo` is n
 2. Build the golden image, once: `sour info image`.
 3. Write a policy file and check it: `sour info policy`. For API keys: `sour info secrets`.
 4. Run a VM, work in it with `tart exec`, shut it down: `sour info run`.
-5. Read what was allowed and denied: `sour info logs`.
+5. Read what was allowed and denied: `sour info logs`. To find out what a VM needs
+and write rules for it: `sour info discover`.
 
 ## Exit status
 

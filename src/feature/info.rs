@@ -49,6 +49,11 @@ pub const TOPICS: &[Topic] = &[
         page: include_str!("info/volume.md"),
     },
     Topic {
+        name: "discover",
+        summary: "Finding what a VM tried to reach and turning it into policy rules",
+        page: include_str!("info/discover.md"),
+    },
+    Topic {
         name: "logs",
         summary: "The request database, run folders and denied requests",
         page: include_str!("info/logs.md"),

@@ -189,5 +189,6 @@ host = "10.1.2.3"
 ## Finding what to allow
 
 Tools often need more than one host, such as a download CDN. Start small, run, and read the `deny`
-lines in the log: `sour info logs`. A running VM keeps the policy it started with, so edit the file
+lines in the log: `sour info logs`. The whole loop, with git and Anthropic examples, is in
+`sour info discover`. A running VM keeps the policy it started with, so edit the file
 and start a new run.

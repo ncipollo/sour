@@ -1,5 +1,7 @@
 # sour: logs
 
+To turn what a VM tried to reach into policy rules: `sour info discover`.
+
 Each run has a folder, named by its start time (UTC) and run id, which stays after the VM is deleted. It
 holds the proxy and Tart output:
 

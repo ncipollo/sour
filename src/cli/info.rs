@@ -21,6 +21,7 @@ enum InfoTopic {
     Secrets,
     Run,
     Volume,
+    Discover,
     Logs,
 }
 

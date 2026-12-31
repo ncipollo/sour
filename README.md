@@ -56,7 +56,8 @@ See [docs/image.md](docs/image.md) for more.
 
 A policy is a TOML file that lists what the VM may reach. Everything else is denied.
 
-- `[[allow]]` permits a `host`: a name, `*.` and a name for its subdomains, or an IP address.
+- `[[allow]]` permits a `host`: a name, `*.` and a name for its subdomains, an IP address, or `*` for
+  [every name](docs/policy.md#allowing-every-host).
 - `[[deny]]` carves out an exception, and always wins over `allow`.
 - Either can be narrowed with `ports`, `methods` and `paths`. `allow` defaults to port 443.
 - `[[inject]]` adds an API key on your Mac, so that the VM never holds it.

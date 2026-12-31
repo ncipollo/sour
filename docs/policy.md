@@ -1,7 +1,7 @@
 # Network policy
 
 A policy file says which destinations a VM may reach. Everything it does not
-list is denied, and there is no "allow all" switch.
+list is denied, unless it [allows every host](#allowing-every-host).
 
 ```toml
 version = 1
@@ -36,7 +36,7 @@ or `--path`, the answer is whether any method or path could be allowed.
 | `extends_secrets` | no | `true` lets the shared policy have `inject` rules. Defaults to `false`. |
 | `include` | no | [Other policy files](#splitting-a-policy) to merge into this one. |
 | `allow` | no | A list of rules. With none, everything is denied. |
-| `allow.host` | yes | A hostname, `*.` followed by a hostname, or an IP address. |
+| `allow.host` | yes | A hostname, `*.` followed by a hostname, an IP address, or [`*`](#allowing-every-host). |
 | `allow.ports` | no | Ports from 1 to 65535. Defaults to `[443]`. |
 | `allow.methods` | no | HTTP [methods](#methods), such as `["GET", "HEAD"]`. Defaults to all. |
 | `allow.paths` | no | [URL paths](#paths), such as `["/v1/*"]`. Defaults to all. |
@@ -140,6 +140,7 @@ non-ASCII characters in a request is denied.
 |---|---|
 | `example.com` | `example.com` only |
 | `*.example.com` | names with one or more labels before `example.com`, not `example.com` itself |
+| `*` | every name, but no IP address. Only in `allow` |
 | `203.0.113.7` | that address only |
 
 A wildcard must be the whole leftmost label, and what follows it must have at
@@ -170,7 +171,35 @@ host = "mail.google.com"
 - Denying an IP address also refuses a name that resolves to it, including its
   IPv4-mapped and NAT64 forms. Denying a name does not deny its addresses: another
   allowed name may lead to the same server.
-- There is still no "allow all": anything no `allow` rule covers is denied.
+- Anything no `allow` rule covers is denied.
+
+## Allowing every host
+
+A rule whose host is `*` allows every name. Use `deny` rules for the exceptions:
+
+```toml
+version = 1
+
+[[allow]]
+host = "*"
+
+[[deny]]
+host = "amazon.com"
+
+[[deny]]
+host = "*.amazon.com"
+```
+
+**This gives up deny-by-default**: anything the VM can read can be sent anywhere that is not
+denied. `sour run` prints a notice, also when the rule comes from a policy you extend.
+
+- `ports` still defaults to `[443]`, and `methods` and `paths` work as in other rules.
+- It covers names only. An IP address still needs its own rule, so a `deny` for a name cannot be
+  sidestepped by address. It can be by another name for the same server, such as `amazon.co.uk`.
+- A name that leads to your Mac or local network is still refused
+  ([addresses](#addresses-on-the-host-and-local-network)).
+- It does not count for [`inject`](#injecting-secrets): also name each host that gets a secret.
+- `deny` cannot have `host = "*"`. `*.com` and other wildcards over one label are still rejected.
 
 ## Methods
 
@@ -366,8 +395,8 @@ replaces what they send.
 | Field | Meaning |
 |---|---|
 | `version` | `1`. A backend must refuse any other value. |
-| `allow[].match` | `exact`, `subdomain` or `ip`. |
-| `allow[].host` | The normalized name or address. For `subdomain`, the part after `*.`. |
+| `allow[].match` | `exact`, `subdomain`, `ip` or, in `allow` only, `any`. |
+| `allow[].host` | The normalized name or address. For `subdomain`, the part after `*.`; for `any`, `*`. |
 | `allow[].ports` | Sorted, without duplicates. |
 | `allow[].methods` | Uppercase, sorted, without duplicates, or `null` for every method. |
 | `allow[].paths` | Exact paths and `/*` prefixes, sorted, or `null` for every path. |

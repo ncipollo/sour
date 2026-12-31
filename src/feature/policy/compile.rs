@@ -24,7 +24,8 @@ pub struct CompiledPolicy {
 pub struct CompiledRule {
     #[serde(rename = "match")]
     pub kind: MatchKind,
-    /// The normalized name or address. For [`MatchKind::Subdomain`], the part after `*.`.
+    /// The normalized name or address. For [`MatchKind::Subdomain`], the part after `*.`, and for
+    /// [`MatchKind::Any`], `*`.
     pub host: String,
     /// `None` is every port, which only a `deny` rule may have.
     pub ports: Option<Vec<u16>>,
@@ -37,9 +38,18 @@ pub struct CompiledRule {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MatchKind {
+    /// Every name, but no address. Only an `allow` rule can have it.
+    Any,
     Exact,
     Subdomain,
     Ip,
+}
+
+impl CompiledPolicy {
+    /// Whether a `*` rule allows hosts that the policy does not name.
+    pub fn allows_every_host(&self) -> bool {
+        self.allow.iter().any(|rule| rule.kind == MatchKind::Any)
+    }
 }
 
 /// Validates every rule and normalizes it.
@@ -97,6 +107,9 @@ fn compile_rule(rule: &Rule) -> Result<CompiledRule, PolicyError> {
 
 fn compile_deny(rule: &DenyRule) -> Result<CompiledRule, PolicyError> {
     let (kind, host) = compile_host(&rule.host)?;
+    if kind == MatchKind::Any {
+        return Err(RuleError::DenyAll.into());
+    }
     let ports = rule.ports.as_deref();
     Ok(CompiledRule {
         kind,
@@ -110,6 +123,9 @@ fn compile_deny(rule: &DenyRule) -> Result<CompiledRule, PolicyError> {
 pub(super) fn compile_host(pattern: &str) -> Result<(MatchKind, String), PolicyError> {
     if pattern.is_empty() {
         return Err(RuleError::EmptyHost.into());
+    }
+    if pattern == "*" {
+        return Ok((MatchKind::Any, pattern.to_owned()));
     }
     if let Some(suffix) = pattern.strip_prefix("*.") {
         return match Host::parse_unicode(suffix) {
@@ -174,7 +190,8 @@ mod tests {
     fn rejects_bad_rules() {
         let cases = [
             ("host = ''", "empty host"),
-            ("host = '*'", "malformed wildcard"),
+            ("host = '**'", "malformed wildcard"),
+            ("host = '*.'", "malformed wildcard"),
             ("host = '*.com'", "malformed wildcard"),
             ("host = '*.*.a.com'", "malformed wildcard"),
             ("host = 'a.*.com'", "malformed wildcard"),
@@ -205,6 +222,22 @@ mod tests {
             let message = compile_one(body).unwrap_err().to_string();
             assert!(message.contains(expected), "{body:?}: {message}");
         }
+    }
+
+    #[test]
+    fn a_bare_wildcard_allows_every_host() {
+        let compiled = compile_one("host = '*'").unwrap();
+        assert_eq!(compiled.allow[0].kind, MatchKind::Any);
+        assert_eq!(compiled.allow[0].ports, Some(vec![443]));
+        assert!(compiled.allows_every_host());
+        assert!(!compile_one("host = 'a.com'").unwrap().allows_every_host());
+    }
+
+    #[test]
+    fn a_bare_wildcard_cannot_be_denied() {
+        let policy = parse("version = 1\n[[deny]]\nhost = '*'").unwrap();
+        let message = compile(&policy).unwrap_err().to_string();
+        assert!(message.contains("cannot be in a `deny` rule"), "{message}");
     }
 
     #[test]

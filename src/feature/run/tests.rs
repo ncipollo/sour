@@ -178,6 +178,19 @@ async fn failures_are_noticed_while_waiting_for_the_guest() {
     }
 }
 
+#[tokio::test]
+async fn says_when_the_policy_allows_every_host() {
+    let fixture = Fixture::new(Fail::Nothing);
+    let policy = "version = 1\n[[allow]]\nhost = '*'\n";
+    fs::write(&fixture.request.policy, policy).unwrap();
+    fixture
+        .run_until_booted(|| fixture.machine.shut_down())
+        .await
+        .unwrap();
+    let said = said(&fixture.journal);
+    assert!(said[0].contains("allows every host name"), "{said:?}");
+}
+
 fn env_policy(fixture: &Fixture) {
     let policy = "version = 1\n[env]\nTOKEN = 'placeholder'\n";
     fs::write(&fixture.request.policy, policy).unwrap();

@@ -44,6 +44,13 @@ def test_public_addresses_and_listed_ones():
     assert policy.address_refusal("127.0.0.1", 22)
 
 
+@pytest.mark.parametrize("address", ["127.0.0.1", "10.0.0.1", "192.168.1.1", "::1", "fe80::1"])
+def test_allowing_every_host_does_not_reach_the_local_network(address):
+    policy = Policy(compiled(("any", "*", [443])))
+    assert policy.address_refusal(address, 443) == "resolves to a non-public address"
+    assert policy.address_refusal("8.8.8.8", 443) is None
+
+
 @pytest.mark.parametrize("address", ["1.1.1.1", "::ffff:1.1.1.1", "64:ff9b::101:101"])
 def test_a_denied_address_is_refused_even_though_it_is_public(address):
     policy = Policy(compiled(("exact", "a.com", [443]), deny=[("ip", "1.1.1.1", None)]))
@@ -73,6 +80,7 @@ def test_a_denied_address_is_refused_even_though_it_is_public(address):
         b'{"version": 1, "allow": [{"match": "exact", "host": "a.com", "ports": null, "methods": null, "paths": null}], "deny": [], "inject": []}',
         compiled(deny=[("exact", "a.com", [])]),
         compiled(deny=[("any", "a.com", None)]),
+        compiled(deny=[("any", "*", None)]),
         compiled(("exact", "a.com", [443], [])),
         compiled(("exact", "a.com", [443], ["get"])),
         compiled(("exact", "a.com", [443], ["CONNECT"])),

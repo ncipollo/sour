@@ -108,8 +108,14 @@ impl CompiledRule {
         }
     }
 
+    /// Whether the rule covers the host by naming it, which `*` does not.
+    pub(super) fn names(&self, host: &Host) -> bool {
+        self.kind != MatchKind::Any && self.covers(host)
+    }
+
     pub(super) fn covers(&self, host: &Host) -> bool {
         match (self.kind, host) {
+            (MatchKind::Any, Host::Name(_)) => true,
             (MatchKind::Exact, Host::Name(name)) => *name == self.host,
             (MatchKind::Subdomain, Host::Name(name)) => name
                 .strip_suffix(&self.host)
@@ -169,6 +175,7 @@ mod tests {
         check_fixture("methods");
         check_fixture("paths");
         check_fixture("include");
+        check_fixture("allow_all");
     }
 
     #[test]

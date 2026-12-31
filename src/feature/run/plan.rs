@@ -20,6 +20,9 @@ use crate::feature::storage;
 use crate::feature::vm::{Disk, Display, THROWAWAY_PREFIX, ThrowawayName, VmName, Vms};
 use crate::feature::volume::{VolumeMount, Volumes};
 
+const ALLOWS_EVERY_HOST: &str =
+    "the policy allows every host name (`*`), except what `deny` rules cover";
+
 pub(super) struct Plan {
     pub policy: CompiledPolicy,
     /// One value for each of the policy's inject rules.
@@ -70,6 +73,9 @@ impl Plan {
             ..
         } = loaded;
         let policy = policy::compile(&source)?;
+        if policy.allows_every_host() {
+            (env.notify)(ALLOWS_EVERY_HOST);
+        }
         // Like the secrets, before anything is created.
         let volumes = storage::volumes_dir(&data_dir)?;
         let disks = Volumes::new(env.runner, volumes).open(&request.volumes)?;

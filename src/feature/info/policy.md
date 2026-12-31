@@ -1,7 +1,7 @@
 # sour: policy
 
-A policy is a TOML file listing the destinations a VM may reach. Everything else is denied, and there
-is no "allow all". Write it on the host.
+A policy is a TOML file listing the destinations a VM may reach. Everything else is denied, unless a
+rule allows every host (below). Write it on the host.
 
 ```toml
 version = 1
@@ -48,12 +48,12 @@ variables. Only a policy with `extends` makes it contact anything, to fetch that
 | `extends_secrets` | no | `true` lets that policy have `[[inject]]` rules. |
 | `include` | no | Other policy files to merge, below. |
 | `allow` | no | A list of rules. With none, everything is denied. |
-| `allow.host` | yes | A hostname, `*.` followed by a hostname, or an IP address. No scheme, port or path. |
+| `allow.host` | yes | A hostname, `*.` followed by a hostname, an IP address, or `*` (below). No scheme, port or path. |
 | `allow.ports` | no | Ports from 1 to 65535. Defaults to `[443]`. |
 | `allow.methods` | no | HTTP methods, such as `["GET", "HEAD"]`. Defaults to all. |
 | `allow.paths` | no | URL paths, such as `["/v1/*"]`. Defaults to all. |
 | `deny` | no | Exceptions to `allow`, below. |
-| `deny.host` | yes | The same forms as `allow.host`. |
+| `deny.host` | yes | The same forms as `allow.host`, except `*`. |
 | `deny.ports` | no | Defaults to **all ports**. |
 | `deny.methods` | no | Defaults to all. |
 | `deny.paths` | no | Defaults to all. |
@@ -76,6 +76,28 @@ host = "*.google.com"
 [[deny]]
 host = "mail.google.com"
 ```
+
+## Allowing every host
+
+```toml
+version = 1
+
+[[allow]]
+host = "*"
+
+[[deny]]
+host = "amazon.com"
+
+[[deny]]
+host = "*.amazon.com"
+```
+
+- **This gives up deny-by-default. Do not add it, or extend a policy that has it, unless the user
+  asks for open network access.** `sour run` prints a notice.
+- It covers every name, on port 443 unless `ports` says otherwise. It covers no IP address, and a
+  name that leads to the host or local network is still refused.
+- A `deny` stops only the names it lists, not other names for the same server.
+- It does not count for `[[inject]]`: also name each host that gets a secret.
 
 ## Methods
 
@@ -169,7 +191,7 @@ GITHUB_TOKEN = "placeholder"
   rule does.
 - `example.com` covers only itself. `*.example.com` covers names below it, not `example.com`; list
   both if both are needed. `*.com` is rejected.
-- An IP address is denied unless listed. A name rule never covers an address.
+- An IP address is denied unless listed. A name rule, `*` included, never covers an address.
 - Case and one trailing dot are ignored. No name is resolved to match a rule.
 - A name that resolves to a loopback, private or link-local address is denied unless that address is
   also listed for the port.

@@ -1,0 +1,20 @@
+[
+  { "host": "github.com", "port": 443, "allowed": true },
+  { "host": "GitHub.COM.", "port": 443, "allowed": true },
+  { "host": "localhost", "port": 443, "allowed": true },
+  { "host": "amazon.com", "port": 443, "allowed": false },
+  { "host": "www.amazon.com", "port": 443, "allowed": false },
+  { "host": "amazon.com", "port": 80, "allowed": false },
+  { "host": "notamazon.com", "port": 443, "allowed": true },
+  { "host": "github.com", "port": 80, "allowed": false },
+  { "host": "plain.example.com", "port": 80, "allowed": true },
+  { "host": "203.0.113.7", "port": 443, "allowed": true },
+  { "host": "203.0.113.8", "port": 443, "allowed": false },
+  { "host": "127.0.0.1", "port": 443, "allowed": false },
+  { "host": "::1", "port": 443, "allowed": false },
+  { "host": "127.1", "port": 443, "allowed": false },
+  { "host": "a..b", "port": 443, "allowed": false },
+  { "host": "*", "port": 443, "allowed": false },
+  { "host": "api.example.com", "port": 443, "method": "GET", "allowed": true },
+  { "host": "api.example.com", "port": 443, "method": "DELETE", "allowed": false }
+]

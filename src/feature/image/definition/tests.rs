@@ -58,7 +58,7 @@ fn rejects_what_it_cannot_apply() {
         ("flavor = 'huge'", "line 3"),
         ("[[inject]]\nhost = 'a.com'", "unknown field `inject`"),
         ("[env]\nA = 'b'", "unknown field `env`"),
-        ("[[allow]]\nhost = '*'", "malformed wildcard"),
+        ("[[allow]]\nhost = '**'", "malformed wildcard"),
     ];
     for (body, expected) in cases {
         let message = parsed(body).unwrap_err().to_string();

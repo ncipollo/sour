@@ -126,6 +126,22 @@ value = '${{env:BASE}}'
 ";
 
 #[test]
+fn a_local_wildcard_keeps_the_base_denies_and_injects_nothing_new() {
+    let fixture = Fixture::new(BASE);
+    let policy = fixture.compiled("[[allow]]\nhost = '*'\n");
+    assert!(allows(&policy, "anything.test", "GET"));
+    assert!(!allows(&policy, "a.blocked.com", "GET"));
+}
+
+#[test]
+fn denying_an_injected_host_drops_the_injection_under_a_wildcard() {
+    let fixture = Fixture::new(INJECTING);
+    let policy = fixture
+        .compiled("extends_secrets = true\n[[allow]]\nhost = '*'\n[[deny]]\nhost = 'a.com'\n");
+    assert!(policy.inject.is_empty());
+}
+
+#[test]
 fn a_repository_injects_secrets_only_when_told_it_may() {
     let fixture = Fixture::new(INJECTING);
     assert!(fixture.error("").contains("extends_secrets"));
@@ -181,7 +197,7 @@ fn only_the_local_file_can_extend() {
 
 #[test]
 fn mistakes_in_the_base_name_its_file() {
-    let fixture = Fixture::new("version = 1\n[[allow]]\nhost = '*'\n");
+    let fixture = Fixture::new("version = 1\n[[allow]]\nhost = '**'\n");
     let error = fixture.error("");
     assert!(
         error.contains("policy.toml") && error.contains("wildcard"),

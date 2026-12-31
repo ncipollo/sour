@@ -1,7 +1,7 @@
 # sour: general
 
 `sour` runs a disposable macOS VM whose only way out to the network is a proxy on the host Mac that
-enforces a deny-by-default list of destinations. Each run clones a fresh VM from a local golden
+enforces a deny-by-default list of destinations (a policy may opt into allowing every host). Each run clones a fresh VM from a local golden
 image, logs every request, and deletes the VM afterwards. No root or `sudo` is needed on the host.
 
 ## Commands

@@ -1,8 +1,9 @@
 use std::error::Error;
 use std::fmt;
+use std::fs;
 use std::io;
 use std::net::IpAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 #[derive(Debug)]
@@ -34,7 +35,15 @@ impl fmt::Display for ProxyError {
                 write!(
                     f,
                     "the proxy stopped before it was ready ({status}); see {output:?}"
-                )
+                )?;
+                if missing_module(output) {
+                    write!(
+                        f,
+                        ". This mitmproxy lacks a Python module that sour needs, as the Homebrew \
+                         cask does; run `sour setup` to install one that works"
+                    )?;
+                }
+                Ok(())
             }
             Self::NotReady { timeout, output } => write!(
                 f,
@@ -45,11 +54,44 @@ impl fmt::Display for ProxyError {
     }
 }
 
+/// Whether the proxy's output says that its Python is missing a module.
+fn missing_module(output: &Path) -> bool {
+    fs::read_to_string(output).is_ok_and(|text| text.contains("ModuleNotFoundError"))
+}
+
 impl Error for ProxyError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Io { source, .. } | Self::Spawn(source) => Some(source),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn exited(log: &str) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("mitmdump.log");
+        fs::write(&output, log).unwrap();
+        ProxyError::Exited {
+            status: "exit status: 1".to_owned(),
+            output,
+        }
+        .to_string()
+    }
+
+    #[test]
+    fn a_missing_module_points_at_setup() {
+        let message =
+            exited("ModuleNotFoundError: Standard library module 'sqlite3' was not found");
+        assert!(message.contains("sour setup"), "{message}");
+    }
+
+    #[test]
+    fn other_exits_do_not() {
+        assert!(!exited("boom").contains("sour setup"));
     }
 }

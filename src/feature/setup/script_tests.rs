@@ -14,6 +14,10 @@ struct Host {
     /// Whether Homebrew installed the tools.
     from_brew: bool,
     on_path: bool,
+    /// Whether the virtual environment for mitmproxy exists.
+    venv: bool,
+    /// Whether there is a `python3` with sqlite3.
+    python: bool,
     outdated: bool,
     update_fails: bool,
 }
@@ -22,6 +26,8 @@ const CURRENT: Host = Host {
     brew: true,
     from_brew: true,
     on_path: true,
+    venv: true,
+    python: true,
     outdated: false,
     update_fails: false,
 };
@@ -29,6 +35,7 @@ const CURRENT: Host = Host {
 const BARE: Host = Host {
     from_brew: false,
     on_path: false,
+    venv: false,
     ..CURRENT
 };
 
@@ -45,9 +52,19 @@ fn stub(directory: &Path, name: &str, body: &str) {
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+/// What the virtual environment's `python` does: records the `-m` commands.
+const VENV_PYTHON: &str = r#"[ "$1" = -m ] && echo "venv-python $*" >>"$CHANGES"
+exit 0"#;
+
+fn venv_python(home: &Path) {
+    let bin = home.join(".sour/mitmproxy-venv/bin");
+    fs::create_dir_all(&bin).unwrap();
+    stub(&bin, "python", VENV_PYTHON);
+}
+
 /// The stubs are all the script can see, apart from the two filters it uses.
-fn stubs(directory: &Path, host: Host) {
-    for tool in ["grep", "head"] {
+fn stubs(directory: &Path, home: &Path, host: Host) {
+    for tool in ["grep", "head", "mkdir", "chmod"] {
         let real = ["/usr/bin", "/bin"]
             .map(|bin| Path::new(bin).join(tool))
             .into_iter()
@@ -57,7 +74,19 @@ fn stubs(directory: &Path, host: Host) {
     }
     if host.on_path {
         stub(directory, "tart", "exit 0");
-        stub(directory, "mitmdump", "exit 0");
+    }
+    if host.venv {
+        venv_python(home);
+    }
+    if host.python {
+        // `python3 -c ...` checks for modules; `python3 -m venv --clear DIR` makes the environment.
+        let python = format!(
+            r#"[ "$1" = -m ] && {{ echo "create venv" >>"$CHANGES"; mkdir -p "$4/bin"
+printf '#!/bin/sh\n%s\n' '{}' >"$4/bin/python"; chmod +x "$4/bin/python"; }}
+exit 0"#,
+            VENV_PYTHON.replace('\n', "; ")
+        );
+        stub(directory, "python3", &python);
     }
     if host.brew {
         let (formulae, casks) = if host.from_brew {
@@ -86,12 +115,14 @@ esac"#
 
 fn run(host: Host) -> Run {
     let dir = tempfile::tempdir().unwrap();
-    stubs(dir.path(), host);
+    let home = dir.path().join("home");
+    stubs(dir.path(), &home, host);
     let changes = dir.path().join("changes");
     let output = Command::new("/bin/bash")
         .args(["-c", SCRIPT, "setup.sh"])
         .env("PATH", dir.path())
         .env("CHANGES", &changes)
+        .env("HOME", &home)
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -111,7 +142,11 @@ fn installs_what_is_missing() {
     assert!(run.success, "{}", run.output);
     assert_eq!(
         run.changes,
-        ["install openai/tools/tart", "install --cask mitmproxy"]
+        [
+            "install openai/tools/tart",
+            "create venv",
+            "venv-python -m pip install --quiet --upgrade mitmproxy"
+        ]
     );
 }
 
@@ -126,7 +161,7 @@ fn upgrades_what_is_outdated() {
         run.changes,
         [
             "upgrade --formula openai/tools/tart",
-            "upgrade --cask mitmproxy"
+            "venv-python -m pip install --quiet --upgrade mitmproxy"
         ]
     );
 }
@@ -135,9 +170,12 @@ fn upgrades_what_is_outdated() {
 fn skips_what_is_current() {
     let run = run(CURRENT);
     assert!(run.success, "{}", run.output);
-    assert!(run.changes.is_empty(), "{:?}", run.changes);
+    assert_eq!(
+        run.changes,
+        ["venv-python -m pip install --quiet --upgrade mitmproxy"]
+    );
     assert!(run.output.contains("openai/tools/tart is up to date"));
-    assert!(run.output.contains("mitmproxy is up to date"));
+    assert!(run.output.contains("does not use it"), "{}", run.output);
 }
 
 #[test]
@@ -147,7 +185,10 @@ fn leaves_other_installations_alone() {
         ..CURRENT
     });
     assert!(run.success, "{}", run.output);
-    assert!(run.changes.is_empty(), "{:?}", run.changes);
+    assert_eq!(
+        run.changes,
+        ["venv-python -m pip install --quiet --upgrade mitmproxy"]
+    );
     assert!(run.output.contains("leaving it alone"), "{}", run.output);
 }
 
@@ -164,7 +205,7 @@ fn needs_homebrew_only_to_install() {
         missing.output
     );
     assert!(
-        missing.output.contains("tart mitmdump"),
+        missing.output.contains("install: tart"),
         "{}",
         missing.output
     );
@@ -188,5 +229,33 @@ fn carries_on_when_homebrew_cannot_update() {
         "{}",
         run.output
     );
-    assert_eq!(run.changes.len(), 2);
+    assert_eq!(run.changes.len(), 3);
+}
+
+#[test]
+fn makes_the_environment_again_when_its_python_is_gone() {
+    let run = run(Host {
+        venv: false,
+        ..CURRENT
+    });
+    assert!(run.success, "{}", run.output);
+    assert_eq!(
+        run.changes,
+        [
+            "create venv",
+            "venv-python -m pip install --quiet --upgrade mitmproxy"
+        ]
+    );
+}
+
+#[test]
+fn says_what_to_do_without_a_python_that_has_sqlite3() {
+    let run = run(Host {
+        venv: false,
+        python: false,
+        ..CURRENT
+    });
+    assert!(!run.success);
+    assert!(run.output.contains("xcode-select"), "{}", run.output);
+    assert!(run.changes.is_empty(), "{:?}", run.changes);
 }

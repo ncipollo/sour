@@ -1,11 +1,26 @@
+use std::env;
+use std::fs::{self, DirBuilder};
+use std::os::unix::fs::DirBuilderExt;
+use std::path::Path;
+use std::process;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use crate::feature::command::{CommandError, CommandRunner};
-use crate::feature::doctor::CheckResult;
+use crate::feature::doctor::{CheckResult, Status};
+use crate::feature::proxy::mitmdump;
 use crate::feature::vm::tart::TART;
+
+/// Imports what `sour_policy.py` imports; see its docstring.
+/// Tells the probes of one process apart, which `sour run` tests make in parallel.
+static PROBES: AtomicUsize = AtomicUsize::new(0);
+
+const PROBE: &str = include_str!("../../../addon/probe.py");
 
 type Version = (u32, u32, u32);
 
-struct Tool {
-    program: &'static str,
+struct Tool<'a> {
+    name: &'static str,
+    program: &'a str,
     minimum: Version,
     install_hint: &'static str,
 }
@@ -15,6 +30,7 @@ pub(super) fn tart(runner: &dyn CommandRunner) -> CheckResult {
     check(
         runner,
         &Tool {
+            name: TART,
             program: TART,
             minimum: (2, 41, 0),
             install_hint: "see https://github.com/openai/tart",
@@ -22,15 +38,79 @@ pub(super) fn tart(runner: &dyn CommandRunner) -> CheckResult {
     )
 }
 
-pub(super) fn mitmdump(runner: &dyn CommandRunner) -> CheckResult {
-    check(
+pub(super) fn mitmdump(runner: &dyn CommandRunner, data_dir: Option<&Path>) -> CheckResult {
+    let program = mitmdump::program(data_dir);
+    let program = program.to_string_lossy();
+    let found = check(
         runner,
         &Tool {
-            program: "mitmdump",
+            name: "mitmdump",
+            program: &program,
             minimum: (12, 0, 0),
-            install_hint: "see https://docs.mitmproxy.org/stable/overview/installation/",
+            install_hint: "run `sour setup`, or see https://docs.mitmproxy.org/stable/overview/installation/",
         },
-    )
+    );
+    if found.status == Status::Pass {
+        probe(runner, &program).unwrap_or(found)
+    } else {
+        found
+    }
+}
+
+/// Some builds of mitmproxy, such as the Homebrew cask, bundle a Python without modules that the
+/// addon imports. They report a version and proxy, but the addon cannot load. `Some` is a failure.
+fn probe(runner: &dyn CommandRunner, program: &str) -> Option<CheckResult> {
+    let fail = |detail: String| {
+        CheckResult::fail(
+            "mitmdump",
+            format!("cannot load the policy addon: {detail}"),
+            "run `sour setup`, which installs a mitmproxy that can",
+        )
+    };
+    let dir = env::temp_dir().join(format!(
+        "sour-doctor-{}-{}",
+        process::id(),
+        PROBES.fetch_add(1, Ordering::Relaxed)
+    ));
+    let script = dir.join("probe.py");
+    let config = dir.join("confdir");
+    let prepared = DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .and_then(|()| fs::write(&script, PROBE));
+    if let Err(error) = prepared {
+        return Some(fail(format!("cannot write {}: {error}", script.display())));
+    }
+    let output = runner.run(
+        program,
+        &[
+            "-n",
+            "--set",
+            &format!("confdir={}", config.display()),
+            "-s",
+            &script.to_string_lossy(),
+        ],
+    );
+    let _ = fs::remove_dir_all(&dir);
+    match output {
+        Ok(output) if output.success => None,
+        Ok(output) => Some(fail(last_line(&output.stderr, &output.stdout))),
+        Err(error) => Some(fail(error.to_string())),
+    }
+}
+
+/// The line of the output that names the error, such as `ModuleNotFoundError: ...`, or else its
+/// last line. mitmdump ends with a line that only says that an error was logged.
+fn last_line(stderr: &str, stdout: &str) -> String {
+    let lines = || [stderr, stdout].into_iter().flat_map(str::lines);
+    let named = lines().rfind(|line| line.contains("Error:"));
+    let last = lines().rfind(|line| !line.trim().is_empty());
+    named
+        .or(last)
+        .unwrap_or("no error output")
+        .trim()
+        .to_owned()
 }
 
 /// Only policies and image definitions that `extends` a repository need `git`.
@@ -54,7 +134,7 @@ pub(super) fn git(runner: &dyn CommandRunner) -> CheckResult {
 }
 
 fn check(runner: &dyn CommandRunner, tool: &Tool) -> CheckResult {
-    let name = tool.program;
+    let name = tool.name;
     let output = match runner.stdout(tool.program, &["--version"]) {
         Ok(output) => output,
         Err(CommandError::NotFound(_)) => {
@@ -103,13 +183,32 @@ mod tests {
 
     #[test]
     fn mitmdump_pass_fail_and_missing() {
-        let with =
-            |output| mitmdump(&FakeRunner::default().succeeds("mitmdump --version", output)).status;
+        let with = |output| {
+            let runner = FakeRunner::default()
+                .succeeds("mitmdump --version", output)
+                .succeeds("mitmdump -n *", "");
+            mitmdump(&runner, None).status
+        };
         let banner = "Mitmproxy: 12.3.2 binary\nPython:    3.15.2\n";
         assert_eq!(with(banner), Status::Pass);
         assert_eq!(with("Mitmproxy: 11.1.0\nPython: 13.0.0\n"), Status::Fail);
-        assert_eq!(mitmdump(&FakeRunner::default()).status, Status::Fail);
+        assert_eq!(mitmdump(&FakeRunner::default(), None).status, Status::Fail);
         let broken = FakeRunner::default().fails("mitmdump --version", "boom");
-        assert!(mitmdump(&broken).detail.contains("boom"));
+        assert!(mitmdump(&broken, None).detail.contains("boom"));
+    }
+
+    #[test]
+    fn mitmdump_that_cannot_load_the_addon_fails() {
+        let runner = FakeRunner::default()
+            .succeeds("mitmdump --version", "Mitmproxy: 12.3.2 binary\n")
+            .fails(
+                "mitmdump -n *",
+                "Traceback\nModuleNotFoundError: Standard library module 'sqlite3' was not found\n",
+            );
+        let result = mitmdump(&runner, None);
+        assert_eq!(result.status, Status::Fail);
+        let message = result.to_string();
+        assert!(message.contains("sqlite3"), "{message}");
+        assert!(message.contains("sour setup"), "{message}");
     }
 }

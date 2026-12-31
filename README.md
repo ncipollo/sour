@@ -24,7 +24,7 @@ Prebuilt binaries are also [available](docs/usage.md#installing-from-a-release).
 ## Setup
 
 ```sh
-sour setup         # install Tart and mitmproxy with Homebrew
+sour setup         # install Tart and mitmproxy
 sour image build   # build the golden image, once
 sour doctor        # check that everything is ready
 ```

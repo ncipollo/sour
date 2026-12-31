@@ -6,6 +6,7 @@
 mod args;
 mod files;
 mod input;
+mod locate;
 mod process;
 mod ready;
 
@@ -18,6 +19,7 @@ use tokio::time;
 use crate::feature::data_dir;
 use crate::feature::proxy::{Proxy, ProxyConfig, ProxyError, ProxyHandle};
 use files::RunFiles;
+pub use locate::program;
 use process::ProxyProcess;
 use ready::ReadyLog;
 
@@ -33,7 +35,7 @@ pub struct Mitmdump {
 impl Default for Mitmdump {
     fn default() -> Self {
         Self {
-            program: PathBuf::from("mitmdump"),
+            program: program(data_dir::data_dir().as_deref()),
             startup_timeout: STARTUP_TIMEOUT,
         }
     }

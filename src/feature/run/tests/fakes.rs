@@ -110,6 +110,7 @@ impl CommandRunner for TestRunner {
         let stdout = match (program, args) {
             ("tart", ["--version"]) => "2.43.0".to_owned(),
             ("mitmdump", ["--version"]) => "Mitmproxy: 12.3.2".to_owned(),
+            ("mitmdump", ["-n", ..]) => String::new(),
             ("tart", ["list", ..]) => {
                 let events = self.journal.events();
                 let stuck = events.iter().find_map(|event| event.strip_prefix("stuck "));

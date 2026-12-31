@@ -29,7 +29,7 @@ pub fn check_all(context: &Context) -> Vec<CheckResult> {
     vec![
         platform::check(&context.platform),
         tools::tart(context.runner),
-        tools::mitmdump(context.runner),
+        tools::mitmdump(context.runner, context.data_dir.as_deref()),
         image::golden_image(context.runner, &context.image),
         ca::check(context.data_dir.as_deref()),
         image::running_vms(context.runner),
@@ -52,7 +52,7 @@ pub fn require_for_image_build(context: &Context) -> Result<(), PreflightError> 
     report::require(vec![
         platform::check(&context.platform),
         tools::tart(context.runner),
-        tools::mitmdump(context.runner),
+        tools::mitmdump(context.runner, context.data_dir.as_deref()),
     ])
 }
 
@@ -74,6 +74,7 @@ mod tests {
         FakeRunner::default()
             .succeeds("tart --version", "2.43.0\n")
             .succeeds("mitmdump --version", "Mitmproxy: 12.3.2 binary\n")
+            .succeeds("mitmdump -n *", "")
             .succeeds("tart list --format json", "[]")
     }
 

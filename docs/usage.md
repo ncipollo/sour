@@ -5,9 +5,12 @@
 - A Mac with Apple silicon.
 - [Tart](https://github.com/openai/tart) 2.41.0 or later and
   [mitmproxy](https://github.com/mitmproxy/mitmproxy) 12.0.0 or later. [`sour setup`](#sour-setup)
-  installs both with [Homebrew](https://brew.sh), or follow their own instructions for
+  installs Tart with [Homebrew](https://brew.sh) and mitmproxy from PyPI into a Python virtual
+  environment of its own. To install them yourself, follow the instructions for
   [Tart](https://tart.run/quick-start/) and
-  [mitmproxy](https://docs.mitmproxy.org/stable/overview/installation/).
+  [mitmproxy](https://docs.mitmproxy.org/stable/overview/installation/). mitmproxy has to run on a
+  Python that has the `sqlite3` module: **the Homebrew cask does not**, so `sour` cannot use it.
+  Use `pip`, or the environment that `sour setup` makes.
 - Disk space for the golden image: the download is about 34 GB for `base` and 70 GB for `xcode`
   (less for some older [macOS versions](image.md#macos-versions)).
 
@@ -182,16 +185,19 @@ not write before building it.
 
 ## `sour setup`
 
-Installs or upgrades Tart and mitmproxy with Homebrew, and skips what is already current. A tool
-installed some other way is left alone, and the command fails if it is too old. Without Homebrew,
-a missing tool makes it stop with instructions. If there is no `sour-golden-base` image, it asks
+Installs or upgrades Tart with Homebrew, and skips it if it is current. Tart installed some other
+way is left alone, and the command fails if it is too old. Without Homebrew, a missing Tart makes it
+stop with instructions. mitmproxy is installed from PyPI into `~/.sour/mitmproxy-venv`, which
+`sour` runs in preference to any `mitmdump` on `PATH`. It needs a `python3` with `sqlite3`; the one
+from Xcode's command line tools (`xcode-select --install`) has it. The Homebrew `mitmproxy` cask is
+not used, because its bundled Python has no `sqlite3`. If there is no `sour-golden-base` image, it asks
 whether to build one. Do not run it while a VM is running. It takes no flags.
 
 Exit status is 0 on success, including when you decline the image, and 1 on failure.
 
 ## `sour doctor`
 
-Checks the host, Tart, mitmproxy, the golden image, the proxy CA, the number of running VMs and
+Checks the host, Tart, mitmproxy (its version, and that it can load the policy addon), the golden image, the proxy CA, the number of running VMs and
 `git`, which only [shared configuration](repositories.md) needs.
 Exit status is 1 if a required check fails.
 

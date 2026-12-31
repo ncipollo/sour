@@ -112,6 +112,12 @@ pub fn proxy_config_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("mitmproxy")
 }
 
+/// The `mitmdump` that `sour setup` installs for sour's own use. Its Python has what the addon
+/// imports, which the Homebrew cask's does not.
+pub fn managed_mitmdump(data_dir: &Path) -> PathBuf {
+    data_dir.join("mitmproxy-venv/bin/mitmdump")
+}
+
 /// The public CA certificate. The private key lives beside it and never leaves the host.
 pub fn ca_certificate(data_dir: &Path) -> PathBuf {
     proxy_config_dir(data_dir).join("mitmproxy-ca-cert.pem")

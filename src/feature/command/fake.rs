@@ -38,8 +38,16 @@ impl CommandRunner for FakeRunner {
     fn run(&self, program: &str, args: &[&str]) -> Result<CommandOutput, CommandError> {
         let command = [&[program], args].concat().join(" ");
         self.calls.borrow_mut().push(command.clone());
+        // A key ending in `*` stands for every command that starts with the rest of it.
+        let prefixed = || {
+            self.responses.iter().find_map(|(key, output)| {
+                let prefix = key.strip_suffix('*')?;
+                command.starts_with(prefix).then_some(output)
+            })
+        };
         self.responses
             .get(&command)
+            .or_else(prefixed)
             .cloned()
             .ok_or_else(|| CommandError::NotFound(program.to_owned()))
     }

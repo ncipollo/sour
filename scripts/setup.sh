@@ -1,12 +1,15 @@
 #!/bin/bash
-# Installs or upgrades the tools sour needs, with Homebrew. See `sour info setup`.
+# Installs or upgrades the tools sour needs. See `sour info setup`.
 #
-# Normally started by `sour setup`. A tool that was installed some other way is left alone, so that
-# there are never two copies of it.
+# Normally started by `sour setup`. Tart comes from Homebrew, and is left alone if it was installed
+# some other way. mitmproxy goes into a Python virtual environment of sour's own, because the
+# Homebrew cask bundles a Python without `sqlite3`, which the policy addon needs.
 set -euo pipefail
 
 readonly TART_FORMULA=openai/tools/tart
 readonly MITMPROXY_CASK=mitmproxy
+# Keep in step with `managed_mitmdump` in src/feature/data_dir.rs.
+readonly MITMPROXY_VENV="$HOME/.sour/mitmproxy-venv"
 
 die() {
     echo "setup: $*" >&2
@@ -54,36 +57,44 @@ set_up_tart() {
     fi
 }
 
-set_up_mitmproxy() {
-    if has_mitmproxy_cask; then
-        upgrade cask "$MITMPROXY_CASK"
-    elif on_path mitmdump; then
-        echo "mitmproxy was not installed with Homebrew; leaving it alone."
-    else
-        echo "Installing $MITMPROXY_CASK."
-        brew install --cask "$MITMPROXY_CASK" || die "cannot install $MITMPROXY_CASK"
-    fi
+# A python3 that has what the addon and a virtual environment need.
+python_for_mitmproxy() {
+    on_path python3 && python3 -c 'import sqlite3, venv, ensurepip' >/dev/null 2>&1 &&
+        command -v python3
 }
 
-# Without Homebrew nothing can be changed, so that is only a problem if a tool is missing.
+set_up_mitmproxy() {
+    local python
+    if on_path brew && has_mitmproxy_cask; then
+        echo "The $MITMPROXY_CASK cask is installed, but sour does not use it; its Python has no sqlite3."
+    fi
+    # A virtual environment whose Python was removed or upgraded has to be made again.
+    if ! "$MITMPROXY_VENV/bin/python" -c 'import sqlite3' >/dev/null 2>&1; then
+        python=$(python_for_mitmproxy) ||
+            die "cannot find a python3 with sqlite3 for mitmproxy. Run \`xcode-select --install\` or \`brew install python\`, then run \`sour setup\` again"
+        echo "Creating $MITMPROXY_VENV."
+        "$python" -m venv --clear "$MITMPROXY_VENV" || die "cannot create $MITMPROXY_VENV"
+    fi
+    echo "Installing mitmproxy into $MITMPROXY_VENV."
+    "$MITMPROXY_VENV/bin/python" -m pip install --quiet --upgrade mitmproxy ||
+        die "cannot install mitmproxy"
+}
+
+# Without Homebrew nothing can be changed, so that is only a problem if tart is missing.
 without_homebrew() {
-    local tool missing=
-    for tool in tart mitmdump; do
-        on_path "$tool" || missing="$missing $tool"
-    done
-    [ -z "$missing" ] ||
-        die "Homebrew is needed to install:$missing. Install it from https://brew.sh and run \`sour setup\` again"
-    echo "Homebrew was not found; leaving the installed tools alone."
+    on_path tart ||
+        die "Homebrew is needed to install: tart. Install it from https://brew.sh and run \`sour setup\` again"
+    echo "Homebrew was not found; leaving tart alone."
 }
 
 main() {
-    if ! on_path brew; then
+    if on_path brew; then
+        brew update --quiet || echo "setup: cannot update Homebrew; using what it already knows" >&2
+        export HOMEBREW_NO_AUTO_UPDATE=1
+        set_up_tart
+    else
         without_homebrew
-        return
     fi
-    brew update --quiet || echo "setup: cannot update Homebrew; using what it already knows" >&2
-    export HOMEBREW_NO_AUTO_UPDATE=1
-    set_up_tart
     set_up_mitmproxy
 }
 

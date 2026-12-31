@@ -353,6 +353,9 @@ command runs.
 | `blocked_protocol` | Traffic that is not HTTP was refused. |
 | `error` | The policy addon failed; whatever it was handling was blocked. |
 
+Requests to HTTPS hosts that the policy does not list are recorded with their method and path
+and still refused.
+
 Bodies, headers and query strings are not logged. Hostnames and paths are. See
 [docs/log.md](docs/log.md).
 

@@ -279,7 +279,7 @@ def test_bad_values_are_rejected_without_quoting_them(data):
     assert "hunter2" not in str(error.value)
 
 
-@pytest@pytest.mark.parametrize("hook", ["requestheaders", "request", "http_connect"])
+@pytest.mark.parametrize("hook", ["requestheaders", "request", "http_connect"])
 def test_a_request_that_cannot_be_recorded_stays_blocked(addon, hook):
     addon.db.connection.close()
     flow = request_to("203.0.113.8")

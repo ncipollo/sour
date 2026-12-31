@@ -63,8 +63,15 @@ python_for_mitmproxy() {
         command -v python3
 }
 
+# sour refuses to use ~/.sour unless only the user can access it, and `python3 -m venv` would
+# otherwise create it with the umask. `mkdir -m` leaves an existing directory alone, so chmod too.
+private_sour_dir() {
+    mkdir -p -m 700 "$HOME/.sour" && chmod 700 "$HOME/.sour" || die "cannot make $HOME/.sour private"
+}
+
 set_up_mitmproxy() {
     local python
+    private_sour_dir
     if on_path brew && has_mitmproxy_cask; then
         echo "The $MITMPROXY_CASK cask is installed, but sour does not use it; its Python has no sqlite3."
     fi

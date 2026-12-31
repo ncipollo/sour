@@ -1,13 +1,20 @@
 [package]
-name = "sour"
-# The name is taken on crates.io by an unrelated crate.
-publish = false
+name = "sour-vm"
 description = "Secure, disposable macOS VMs with a security policy over network access."
 edition = "2024"
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/ncipollo/sour"
 version = "0.1.0"
+
+# The package is `sour-vm` because `sour` is taken on crates.io. The command and library keep the name.
+[lib]
+name = "sour"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sour"
+path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }

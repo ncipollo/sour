@@ -9,6 +9,6 @@ replace = 'version = "{version}"'
 path = 'Cargo.lock'
 replace = """
 [[package]]
-name = "sour"
+name = "sour-vm"
 version = "{version}"
 """

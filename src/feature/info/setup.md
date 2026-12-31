@@ -40,11 +40,13 @@ If you are reading this, `sour` is installed. To install it on another Mac, use 
 https://github.com/ncipollo/sour/releases/latest, or with a Rust toolchain:
 
 ```sh
-cargo install --git https://github.com/ncipollo/sour
+cargo install sour-vm
 ```
 
-The `sour` crate on crates.io is an unrelated project. Release binaries are not notarized; see the
-README for verifying the checksum and removing the quarantine attribute.
+The crate is `sour-vm` and the command is `sour`; the `sour` crate on crates.io is an unrelated
+project. Release binaries are not notarized; see
+https://github.com/ncipollo/sour/blob/main/docs/usage.md#installing-from-a-release for verifying the
+checksum and removing the quarantine attribute.
 
 ## Check
 

@@ -9,6 +9,7 @@ use crate::feature::network::NetworkError;
 use crate::feature::policy::PolicyError;
 use crate::feature::proxy::ProxyError;
 use crate::feature::repo::RepoError;
+use crate::feature::request_log::RequestLogError;
 use crate::feature::vm::InvalidVmName;
 
 #[derive(Debug)]
@@ -21,6 +22,7 @@ pub enum ImageError {
     NoHome,
     Proxy(ProxyError),
     Network(NetworkError),
+    Requests(RequestLogError),
     Name(InvalidVmName),
     /// The VM being provisioned stopped with an error.
     Vm(String),
@@ -51,6 +53,7 @@ impl fmt::Display for ImageError {
             Self::NoHome => write!(f, "no home directory; set HOME"),
             Self::Proxy(error) => error.fmt(f),
             Self::Network(error) => error.fmt(f),
+            Self::Requests(error) => error.fmt(f),
             Self::Name(error) => error.fmt(f),
             Self::Vm(reason) => write!(f, "the VM failed: {reason}"),
             Self::Read { path, source } => write!(f, "cannot read {path:?}: {source}"),
@@ -73,6 +76,12 @@ impl From<PreflightError> for ImageError {
 impl From<ProxyError> for ImageError {
     fn from(error: ProxyError) -> Self {
         Self::Proxy(error)
+    }
+}
+
+impl From<RequestLogError> for ImageError {
+    fn from(error: RequestLogError) -> Self {
+        Self::Requests(error)
     }
 }
 

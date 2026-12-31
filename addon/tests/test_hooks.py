@@ -2,24 +2,29 @@ import asyncio
 import io
 import ipaddress
 import json
+import sqlite3
 
 import pytest
 from mitmproxy.test import tflow
 
-from conftest import compiled
-from sour_policy import BlockedAddress, Policy, SourPolicy, read_values
+from conftest import RUN_ID, compiled, new_db, read_requests
+from sour_policy import BlockedAddress, Policy, RequestDb, SourPolicy, read_values
 
 
 @pytest.fixture
 def addon():
     addon = SourPolicy()
     addon.policy = Policy(compiled(("ip", "203.0.113.7", [80, 443])))
-    addon.log_file = io.StringIO()
+    addon.db = RequestDb(new_db(), RUN_ID)
     return addon
 
 
 def events(addon):
-    return [json.loads(line) for line in addon.log_file.getvalue().splitlines()]
+    return read_requests(addon.db.connection)
+
+
+def everything_logged(addon):
+    return json.dumps(events(addon))
 
 
 def request_to(host, port=80, host_header=None, method="GET"):
@@ -48,7 +53,7 @@ def test_allowed_request_is_logged_without_query_or_credentials(addon):
     addon.response(flow)
     (line,) = events(addon)
     assert (line["event"], line["path"], line["status"]) == ("allow", "/a", 200)
-    assert "secret" not in addon.log_file.getvalue()
+    assert "secret" not in everything_logged(addon)
 
 
 @pytest.mark.parametrize("hook", ["requestheaders", "request", "http_connect"])
@@ -222,7 +227,7 @@ def test_injects_over_tls_replacing_what_the_client_sent(injecting, hook):
     flow.request.headers.add("X-KEY", "placeholder")
     run(getattr(injecting, hook), flow)
     assert flow.request.headers.get_all("x-key") == ["hunter2"]
-    assert "hunter2" not in injecting.log_file.getvalue()
+    assert "hunter2" not in everything_logged(injecting)
 
 
 def test_http2_header_names_are_lowercase(injecting):
@@ -272,3 +277,33 @@ def test_bad_values_are_rejected_without_quoting_them(data):
     with pytest.raises(ValueError) as error:
         read_values(io.BytesIO(data), 1)
     assert "hunter2" not in str(error.value)
+
+
+@pytest.mark.parametrize("hook", ["requestheaders", "request", "http_connect"])
+def test_a_request_that_cannot_be_recorded_stays_blocked(addon, hook):
+    addon.db.connection.close()
+    flow = request_to("203.0.113.8")
+    # The hook reports the failure, and the request is blocked all the same.
+    with pytest.raises(sqlite3.ProgrammingError):
+        run(getattr(addon, hook), flow)
+    assert flow.response is not None and flow.response.status_code == 403
+
+
+def test_the_run_is_recorded_with_each_request(addon):
+    run(addon.requestheaders, request_to("203.0.113.8"))
+    rows = addon.db.connection.execute("SELECT run_id FROM requests").fetchall()
+    assert rows == [(RUN_ID,)]
+
+
+def test_a_database_of_another_version_is_refused():
+    connection = new_db()
+    connection.execute("PRAGMA user_version = 99")
+    with pytest.raises(ValueError):
+        RequestDb(connection, RUN_ID)
+
+
+def test_the_policy_hash_is_kept_with_the_run(addon):
+    addon.log("ready", policy_sha256="abc", port=1)
+    (row,) = addon.db.connection.execute("SELECT policy_sha256 FROM runs").fetchall()
+    assert row == ("abc",)
+    assert events(addon) == []

@@ -6,6 +6,7 @@ use crate::feature::doctor::PreflightError;
 use crate::feature::network::NetworkError;
 use crate::feature::policy::PolicyError;
 use crate::feature::proxy::ProxyError;
+use crate::feature::request_log::RequestLogError;
 use crate::feature::secrets::SecretError;
 use crate::feature::storage::StorageError;
 use crate::feature::vm::InvalidVmName;
@@ -24,6 +25,7 @@ pub enum RunError {
     Volume(VolumeError),
     Storage(StorageError),
     Network(NetworkError),
+    Requests(RequestLogError),
     /// A file or process the run needs could not be created.
     Start(io::Error),
     /// The VM ended with an error.
@@ -65,6 +67,7 @@ impl RunError {
             Self::Volume(error) => Some(error),
             Self::Storage(error) => Some(error),
             Self::Network(error) => Some(error),
+            Self::Requests(error) => Some(error),
             _ => None,
         }
     }
@@ -153,3 +156,4 @@ wraps!(Tart, TartError);
 wraps!(Volume, VolumeError);
 wraps!(Storage, StorageError);
 wraps!(Network, NetworkError);
+wraps!(Requests, RequestLogError);

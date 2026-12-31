@@ -86,7 +86,8 @@ mod tests {
                 inject: Vec::new(),
             },
             injected: Vec::new(),
-            log_path: "log".into(),
+            status_path: "log".into(),
+            recording: None,
             data_dir: "data".into(),
         }
     }

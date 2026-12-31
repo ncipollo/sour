@@ -1,6 +1,7 @@
 # sour: logs
 
-Each run has a folder, named by its start time (UTC) and run id, which stays after the VM is deleted:
+Each run has a folder, named by its start time (UTC) and run id, which stays after the VM is deleted. It
+holds the proxy and Tart output:
 
 ```
 ~/.sour/runs/<YYYYMMDD-HHMMSS>-<pid>-<random>/
@@ -8,34 +9,35 @@ Each run has a folder, named by its start time (UTC) and run id, which stays aft
 
 | File | Contents |
 |---|---|
-| `requests.jsonl` | One JSON object per request or event. |
 | `mitmdump.log` | The proxy's output. |
 | `tart.log` | Tart's output. |
 
-`sour run` prints the log's path to stderr when it ends. The file is written as events happen, so it
-can be read during a run. The path contains a space, so quote it:
+Requests are recorded in `~/.sour/requests.db`, a SQLite database shared by all runs, which can be read
+while a run is going. `sour run` prints its run id when it ends; the VM `sour-run-<id>` has the
+same id. Tables: `runs` (`run_id`, `kind`, `image`, `saved_to`, `policy`, `policy_sha256`,
+`started_at`, `ended_at`) and `requests` (`run_id`, `ts`, `event`, `method`, `scheme`, `host`, `port`,
+`path`, `status`, `bytes`, `rule`, `reason`, `sni`). `ended_at` is null for a run that is still going
+or was killed.
 
 ```sh
-run_dir=$(ls -td "$HOME/.sour/runs/"* | head -1)
-grep '"event": "deny"' "$run_dir/requests.jsonl"
-jq -r 'select(.event == "deny") | "\(.host):\(.port) \(.reason)"' "$run_dir/requests.jsonl" | sort | uniq -c
+db=~/.sour/requests.db
+sqlite3 "$db" "SELECT r.image, q.host, q.port, q.reason, COUNT(*) FROM requests q JOIN runs r USING (run_id) WHERE q.event = 'deny' GROUP BY 1, 2, 3, 4"
+sqlite3 "$db" "SELECT ts, method, host, path FROM requests WHERE run_id = '<id>' ORDER BY id"
 ```
-
-The first line picks the newest run. With several runs at once, match the folder to the VM's name:
-`sour-run-<pid>-<random>` logs to `<time>-<pid>-<random>`.
 
 ## Events
 
+The `event` column of `requests`:
+
 | `event` | Meaning |
 |---|---|
-| `ready` | The proxy loaded the policy. |
-| `allow` | A request was let through. HTTPS gives two lines: the `CONNECT` and the request. |
+| `allow` | A request was let through. HTTPS gives two rows: the `CONNECT` and the request. |
 | `deny` | A request or connection was refused; see `reason`. |
 | `tls_failed` | A client would not accept the proxy's certificate. |
 | `blocked_protocol` | Traffic that is not HTTP was refused. |
 | `error` | The policy addon failed; whatever it was handling was blocked. |
 
-Fields include `ts`, `method`, `scheme`, `host`, `port`, `path`, `status`, `bytes` and `rule`, the
+Columns include `ts`, `method`, `scheme`, `host`, `port`, `path`, `status`, `bytes` and `rule`, the
 policy host that matched. Bodies, headers and query strings are not logged.
 
 ## Deny reasons

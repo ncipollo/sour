@@ -55,6 +55,9 @@ enum ImageCommand {
         /// The commit of the extended repository to use.
         #[arg(long)]
         base_commit: Option<String>,
+        /// The name the image gets when the build ends.
+        #[arg(long)]
+        image: Option<String>,
     },
 }
 
@@ -115,7 +118,13 @@ pub fn run(args: ImageArgs) -> ExitCode {
             name,
             file,
             base_commit,
-        } => report(image::install(&name, &file, base_commit.as_deref())),
+            image,
+        } => report(image::install(
+            &name,
+            &file,
+            base_commit.as_deref(),
+            image.as_deref(),
+        )),
     }
 }
 

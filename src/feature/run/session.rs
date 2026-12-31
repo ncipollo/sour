@@ -15,6 +15,7 @@ use crate::feature::command::CommandRunner;
 use crate::feature::machine::{Machine, Network, Vm};
 use crate::feature::proxy::mitmdump::any_loopback_port;
 use crate::feature::proxy::{Proxy, ProxyConfig, ProxyHandle};
+use crate::feature::request_log;
 use crate::feature::run::RunError;
 use crate::feature::run::guest_env;
 use crate::feature::run::guest_volumes;
@@ -93,7 +94,8 @@ impl<'a, H: ProxyHandle, N: Network, V: Vm> Session<'a, H, N, V> {
                 listen: any_loopback_port(),
                 policy: self.plan.policy.clone(),
                 injected: self.plan.injected.clone(),
-                log_path: self.plan.log_path(),
+                status_path: self.plan.status_path(),
+                recording: Some(self.plan.recording()),
                 data_dir: self.plan.data_dir.clone(),
             })
             .await?;
@@ -140,7 +142,7 @@ impl<'a, H: ProxyHandle, N: Network, V: Vm> Session<'a, H, N, V> {
     }
 
     /// Keeps the VM as an image, if the run asked for that. Only for a run that ended well.
-    pub(super) fn save(&mut self) -> Result<(), RunError> {
+    pub(super) async fn save(&mut self) -> Result<(), RunError> {
         let Some(save) = &self.plan.save else {
             return Ok(());
         };
@@ -156,6 +158,11 @@ impl<'a, H: ProxyHandle, N: Network, V: Vm> Session<'a, H, N, V> {
             reason: error.to_string(),
         })?;
         (self.notify)(&format!("saved the VM to the image {}", save.image()));
+        let image = save.image().to_string();
+        self.plan
+            .requests
+            .set_saved_to(&self.plan.run_id, &image)
+            .await?;
         if let Some(old) = replaced {
             let old = old.as_str();
             (self.notify)(&format!("remove the old image with `tart delete {old}`"));
@@ -172,7 +179,14 @@ impl<'a, H: ProxyHandle, N: Network, V: Vm> Session<'a, H, N, V> {
         let removed = self.remove_vm().await;
         if let Some(proxy) = self.proxy.take() {
             proxy.stop().await;
-            eprintln!("sour: log kept at {}", self.plan.log_path().display());
+            if let Err(error) = self.plan.requests.end_run(&self.plan.run_id).await {
+                eprintln!("sour: {error}");
+            }
+            eprintln!(
+                "sour: requests recorded as run {} in {}",
+                self.plan.run_id,
+                request_log::db_path(&self.plan.data_dir).display()
+            );
         }
         // Only now, so the VM never loses its link while it is still meant to have one.
         drop(self.network.take());

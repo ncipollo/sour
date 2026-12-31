@@ -16,9 +16,10 @@ use crate::feature::image::ImageError;
 use crate::feature::image::definition::{Definition, Shared, Step};
 use crate::feature::machine::{Machine, Network, SystemMachine, Vm};
 use crate::feature::proxy::mitmdump::{Mitmdump, any_loopback_port};
-use crate::feature::proxy::{Proxy, ProxyConfig, ProxyHandle};
+use crate::feature::proxy::{Proxy, ProxyConfig, ProxyHandle, Recording};
 use crate::feature::repo::{Checkout, Refresh};
-use crate::feature::vm::{Display, RunOptions, VmName, Vms};
+use crate::feature::request_log::{self, RequestLog, RunKind, RunRecord};
+use crate::feature::vm::{Display, RunOptions, THROWAWAY_PREFIX, ThrowawayName, VmName, Vms};
 
 /// How long the guest gets to answer, and to shut down.
 const BOOT_TIMEOUT: Duration = Duration::from_secs(300);
@@ -27,7 +28,12 @@ const SETTLE: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 10 });
 
 /// Runs the definition's steps in the VM `name`, and shuts it down. `base_commit` is the commit
 /// of the extended repository that the build started from.
-pub fn install(name: &str, definition: &Path, base_commit: Option<&str>) -> Result<(), ImageError> {
+pub fn install(
+    name: &str,
+    definition: &Path,
+    base_commit: Option<&str>,
+    final_name: Option<&str>,
+) -> Result<(), ImageError> {
     let name = VmName::new(name)?;
     let data_dir = data_dir().ok_or(ImageError::NoHome)?;
     let shared = Shared {
@@ -35,10 +41,16 @@ pub fn install(name: &str, definition: &Path, base_commit: Option<&str>) -> Resu
         refresh: Refresh::Offline,
         commit: base_commit,
     };
+    let definition_path = definition;
     let definition = Definition::load(definition, &shared)?;
-    let log_dir = data_dir::new_log_dir(&data_dir, "image-build").map_err(ImageError::Start)?;
+    let run_id = build_id();
+    let log_dir = data_dir::new_log_dir(&data_dir, &run_id).map_err(ImageError::Start)?;
     record(&log_dir, definition.checkout.as_ref())?;
+    let image = final_name.map_or_else(|| Ok(name.clone()), VmName::new)?;
     let setup = Setup {
+        run_id,
+        image: image.as_str().to_owned(),
+        policy: definition_path.display().to_string(),
         name,
         definition,
         data_dir,
@@ -58,6 +70,12 @@ fn record(log_dir: &Path, checkout: Option<&Checkout>) -> Result<(), ImageError>
 }
 
 struct Setup {
+    /// Names this build in the request database.
+    run_id: String,
+    /// The image being built, which is not the name of the VM until the build is over.
+    image: String,
+    /// The image definition file.
+    policy: String,
     name: VmName,
     definition: Definition,
     data_dir: PathBuf,
@@ -72,19 +90,35 @@ impl Setup {
         machine: &M,
         runner: &dyn CommandRunner,
     ) -> Result<(), ImageError> {
-        let log_path = self.log_dir.join("requests.jsonl");
+        let requests = RequestLog::open(&self.data_dir).await?;
+        requests
+            .start_run(&RunRecord {
+                run_id: self.run_id.clone(),
+                kind: RunKind::ImageBuild,
+                image: self.image.clone(),
+                policy: self.policy.clone(),
+            })
+            .await?;
+        let status_path = self.log_dir.join("ready.jsonl");
         let mut handle = proxy
             .start(ProxyConfig {
                 listen: any_loopback_port(),
                 policy: self.definition.policy.clone(),
                 injected: Vec::new(),
-                log_path: log_path.clone(),
+                status_path: status_path.clone(),
+                recording: Some(Recording {
+                    db_path: request_log::db_path(&self.data_dir),
+                    run_id: self.run_id.clone(),
+                }),
                 data_dir: self.data_dir.clone(),
             })
             .await?;
         let outcome = self.boot(&mut handle, machine, runner).await;
         handle.stop().await;
-        eprintln!("sour: build log kept at {}", log_path.display());
+        if let Err(error) = requests.end_run(&self.run_id).await {
+            eprintln!("sour: {error}");
+        }
+        eprintln!("sour: build recorded as run {}", self.run_id);
         outcome
     }
 
@@ -153,4 +187,11 @@ impl Setup {
             .map_err(|_| ImageError::Vm("it did not shut down".to_owned()))?
             .map_err(ImageError::Vm)
     }
+}
+
+/// A unique id, which is also the build's folder name.
+fn build_id() -> String {
+    let vm = ThrowawayName::generate();
+    let id = vm.name().as_str().trim_start_matches(THROWAWAY_PREFIX);
+    format!("image-build-{id}")
 }

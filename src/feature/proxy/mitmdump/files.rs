@@ -7,7 +7,7 @@ use std::process;
 use sha2::{Digest, Sha256};
 
 use crate::feature::data_dir;
-use crate::feature::proxy::{ProxyConfig, ProxyError};
+use crate::feature::proxy::{ProxyConfig, ProxyError, Recording};
 
 const ADDON: &str = include_str!("../../../../addon/sour_policy.py");
 
@@ -19,6 +19,7 @@ pub(super) struct RunFiles {
     pub log: PathBuf,
     /// The proxy's own standard output and error.
     pub output: PathBuf,
+    pub recording: Option<Recording>,
     pub policy_hash: String,
 }
 
@@ -28,7 +29,7 @@ impl RunFiles {
         let config_dir = data_dir::proxy_config_dir(&config.data_dir);
         private_dir(&config_dir)?;
         reject_config_files(&config_dir)?;
-        let run_dir = match config.log_path.parent() {
+        let run_dir = match config.status_path.parent() {
             Some(parent) if !parent.as_os_str().is_empty() => parent,
             _ => Path::new("."),
         };
@@ -50,8 +51,9 @@ impl RunFiles {
             config_dir,
             addon,
             policy,
-            log: config.log_path.clone(),
+            log: config.status_path.clone(),
             output: run_dir.join("mitmdump.log"),
+            recording: config.recording.clone(),
             policy_hash: hex_sha256(&json),
         })
     }

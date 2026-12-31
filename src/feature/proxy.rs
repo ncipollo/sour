@@ -27,8 +27,11 @@ pub struct ProxyConfig {
     /// The header value for each entry of `policy.inject`, in order. A backend must not write
     /// these to disk, logs or process arguments.
     pub injected: Vec<Secret>,
-    /// The decision log. Its directory also receives the proxy's other files for this run.
-    pub log_path: PathBuf,
+    /// Where the proxy says it is ready. Its directory also receives the proxy's other files for
+    /// this run.
+    pub status_path: PathBuf,
+    /// Where to record requests. Without it, they are not recorded.
+    pub recording: Option<Recording>,
     /// The per-install data directory.
     pub data_dir: PathBuf,
 }
@@ -55,4 +58,11 @@ pub trait ProxyHandle: Send {
     fn wait_exit(&mut self) -> impl Future<Output = String> + Send;
 
     fn stop(self) -> impl Future<Output = ()> + Send;
+}
+
+/// The database that requests are recorded in, and which run they belong to.
+#[derive(Debug, Clone)]
+pub struct Recording {
+    pub db_path: PathBuf,
+    pub run_id: String,
 }

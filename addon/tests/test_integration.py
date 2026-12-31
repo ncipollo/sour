@@ -5,6 +5,7 @@ import http.server
 import json
 import shutil
 import socket
+import sqlite3
 import ssl
 import subprocess
 import sys
@@ -14,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import ADDON_DIR, compiled, read_log
+from conftest import ADDON_DIR, RUN_ID, compiled, new_db, read_log, read_requests
 
 MITMDUMP = shutil.which("mitmdump", path=str(Path(sys.executable).parent)) or shutil.which(
     "mitmdump"
@@ -80,6 +81,9 @@ def upstream_cert(tmp_path_factory):
 
 def mitmdump_command(directory, policy, extra=()):
     path = directory / "policy.json"
+    database = directory / "requests.db"
+    if not database.exists():
+        new_db(database).close()
     if policy is not None:
         path.write_bytes(policy)
     return [
@@ -87,7 +91,9 @@ def mitmdump_command(directory, policy, extra=()):
         "--scripts", ADDON_DIR / "sour_policy.py",
         "--set", f"confdir={directory / 'conf'}",
         "--set", f"sour_policy={path}",
-        "--set", f"sour_log={directory / 'log.jsonl'}",
+        "--set", f"sour_status={directory / 'log.jsonl'}",
+        "--set", f"sour_db={database}",
+        "--set", f"sour_run={RUN_ID}",
         "--set", "connection_strategy=lazy",
         "--set", "rawtcp=false",
         "--set", "onboarding=false",
@@ -150,7 +156,8 @@ def run_proxy(tmp_path, policy, trust, upstream, values=()):
             return subprocess.run([*command, *args, url], capture_output=True, text=True)
 
         def events(self):
-            return read_log(log)
+            with sqlite3.connect(tmp_path / "requests.db") as connection:
+                return read_requests(connection)
 
     yield Proxy()
     process.terminate()
@@ -178,7 +185,7 @@ def test_allowed_http_and_https_succeed(proxy):
     plain, secure, _ = proxy.servers
     assert proxy.curl(f"http://127.0.0.1:{plain.port}/a?q=secret").stdout == "hello\n200 000"
     assert proxy.curl(f"https://127.0.0.1:{secure.port}/b").stdout == "hello\n200 200"
-    allowed = [e for e in proxy.events() if e["event"] == "allow" and e["status"] == 200]
+    allowed = [e for e in proxy.events() if e["event"] == "allow" and e.get("status") == 200]
     assert [(e["path"], e["bytes"]) for e in allowed] == [("/a", 5), ("/b", 5)]
     assert "secret" not in str(proxy.events())
 
@@ -191,7 +198,7 @@ def test_denied_hosts_get_403_without_a_connection(proxy):
     assert tunnel.returncode != 0 and tunnel.stdout.endswith("403")
     proxy.curl("http://mitm.it/")
     assert hidden.connections == 0
-    assert [e["event"] for e in proxy.events()[1:]] == ["deny"] * 3
+    assert [e["event"] for e in proxy.events()] == ["deny"] * 3
 
 
 def test_a_name_that_resolves_to_loopback_is_denied(proxy):

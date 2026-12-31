@@ -64,9 +64,10 @@ python_for_mitmproxy() {
 }
 
 # sour refuses to use ~/.sour unless only the user can access it, and `python3 -m venv` would
-# otherwise create it with the umask. `mkdir -m` leaves an existing directory alone, so chmod too.
+# otherwise create it with the umask. The chmod covers one that already exists.
 private_sour_dir() {
-    mkdir -p -m 700 "$HOME/.sour" && chmod 700 "$HOME/.sour" || die "cannot make $HOME/.sour private"
+    (umask 077 && mkdir -p "$HOME/.sour") || die "cannot create $HOME/.sour"
+    chmod 700 "$HOME/.sour" || die "cannot make $HOME/.sour private"
 }
 
 set_up_mitmproxy() {

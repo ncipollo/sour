@@ -34,6 +34,7 @@ To install by hand instead:
 
 ```sh
 brew install openai/tools/tart
+mkdir -p ~/.sour && chmod 700 ~/.sour
 python3 -m venv ~/.sour/mitmproxy-venv
 ~/.sour/mitmproxy-venv/bin/python -m pip install mitmproxy
 ```

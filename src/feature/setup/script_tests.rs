@@ -20,6 +20,8 @@ struct Host {
     python: bool,
     outdated: bool,
     update_fails: bool,
+    /// Whether `~/.sour` was left readable by others.
+    open_sour: bool,
 }
 
 const CURRENT: Host = Host {
@@ -30,6 +32,7 @@ const CURRENT: Host = Host {
     python: true,
     outdated: false,
     update_fails: false,
+    open_sour: false,
 };
 
 const BARE: Host = Host {
@@ -44,6 +47,8 @@ struct Run {
     output: String,
     /// The `brew` commands that change something.
     changes: Vec<String>,
+    /// The permission bits of `~/.sour` afterwards, if it exists.
+    sour_mode: Option<u32>,
 }
 
 fn stub(directory: &Path, name: &str, body: &str) {
@@ -62,6 +67,10 @@ fn venv_python(home: &Path) {
     stub(&bin, "python", VENV_PYTHON);
 }
 
+fn open_sour(home: &Path) {
+    fs::set_permissions(home.join(".sour"), fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 /// The stubs are all the script can see, apart from the two filters it uses.
 fn stubs(directory: &Path, home: &Path, host: Host) {
     for tool in ["grep", "head", "mkdir", "chmod"] {
@@ -77,6 +86,10 @@ fn stubs(directory: &Path, home: &Path, host: Host) {
     }
     if host.venv {
         venv_python(home);
+    }
+    if host.open_sour {
+        fs::create_dir_all(home.join(".sour")).unwrap();
+        open_sour(home);
     }
     if host.python {
         // `python3 -c ...` checks for modules; `python3 -m venv --clear DIR` makes the environment.
@@ -119,7 +132,7 @@ fn run(host: Host) -> Run {
     stubs(dir.path(), &home, host);
     let changes = dir.path().join("changes");
     let output = Command::new("/bin/bash")
-        .args(["-c", SCRIPT, "setup.sh"])
+        .args(["-c", &format!("umask 022\n{SCRIPT}"), "setup.sh"])
         .env("PATH", dir.path())
         .env("CHANGES", &changes)
         .env("HOME", &home)
@@ -127,7 +140,11 @@ fn run(host: Host) -> Run {
         .output()
         .unwrap();
     let changes = fs::read_to_string(changes).unwrap_or_default();
+    let sour_mode = fs::metadata(home.join(".sour"))
+        .ok()
+        .map(|meta| meta.permissions().mode() & 0o777);
     Run {
+        sour_mode,
         success: output.status.success(),
         output: [&output.stdout[..], &output.stderr[..]]
             .map(String::from_utf8_lossy)
@@ -258,4 +275,22 @@ fn says_what_to_do_without_a_python_that_has_sqlite3() {
     assert!(!run.success);
     assert!(run.output.contains("xcode-select"), "{}", run.output);
     assert!(run.changes.is_empty(), "{:?}", run.changes);
+}
+
+#[test]
+fn makes_a_new_sour_directory_private() {
+    let run = run(BARE);
+    assert!(run.success, "{}", run.output);
+    assert_eq!(run.sour_mode, Some(0o700));
+}
+
+#[test]
+fn makes_an_open_sour_directory_private() {
+    let run = run(Host {
+        venv: true,
+        open_sour: true,
+        ..CURRENT
+    });
+    assert!(run.success, "{}", run.output);
+    assert_eq!(run.sour_mode, Some(0o700));
 }

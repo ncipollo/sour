@@ -248,7 +248,7 @@ GUEST
 }
 
 provision() {
-    local ca=$1 passwords="$HOME/Library/Application Support/sour/images" password
+    local ca=$1 passwords="$HOME/.sour/images" password
     password=$(openssl rand -hex 16)
     (umask 077 && mkdir -p "$passwords" && printf '%s\n' "$password" >"$passwords/$name.password.new")
     guest_script "$password" "$ca" | tart exec -i "$building" bash -s ||
@@ -264,7 +264,7 @@ apply_definition() {
 }
 
 install_image() {
-    local passwords="$HOME/Library/Application Support/sour/images"
+    local passwords="$HOME/.sour/images"
     if vm_exists "$name"; then
         tart delete "$name"
     fi

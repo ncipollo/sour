@@ -96,7 +96,7 @@ The request log, `mitmdump.log` and `tart.log` are in a `runs/<time>-image-build
 
 ## Storing images elsewhere
 
-`sour storage set <directory>` saves a location in `~/Library/Application Support/sour/config.toml`.
+`sour storage set <directory>` saves a location in `~/.sour/config.toml`.
 From then on `TART_HOME` is `<directory>/tart` for everything `sour` starts, and volumes are in
 `<directory>/volumes`. A `.sour-storage` file marks the directory, so that an empty folder left at a
 drive's mount point is not mistaken for it. Use an APFS drive: Tart clones images with APFS.
@@ -144,11 +144,11 @@ ignore the system proxy. They reach shells; a program started some other way, fo
 example `tart exec <vm> curl ...`, does not get them.
 
 The password is stored on the host, readable only by you, in
-`~/Library/Application Support/sour/images/<name>.password`.
+`~/.sour/images/<name>.password`.
 
 ## Checking that no private key is inside
 
-The CA private key stays in `~/Library/Application Support/sour/mitmproxy/` on
+The CA private key stays in `~/.sour/mitmproxy/` on
 the host. Only `mitmproxy-ca-cert.pem` is copied to the guest. To check an image,
 clone it, start the clone with `sour`'s network (`sour run`), and run in it:
 

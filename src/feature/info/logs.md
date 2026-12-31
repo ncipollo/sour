@@ -3,7 +3,7 @@
 Each run has a folder, named by its start time (UTC) and run id, which stays after the VM is deleted:
 
 ```
-~/Library/Application Support/sour/runs/<YYYYMMDD-HHMMSS>-<pid>-<random>/
+~/.sour/runs/<YYYYMMDD-HHMMSS>-<pid>-<random>/
 ```
 
 | File | Contents |
@@ -16,7 +16,7 @@ Each run has a folder, named by its start time (UTC) and run id, which stays aft
 can be read during a run. The path contains a space, so quote it:
 
 ```sh
-run_dir=$(ls -td "$HOME/Library/Application Support/sour/runs/"* | head -1)
+run_dir=$(ls -td "$HOME/.sour/runs/"* | head -1)
 grep '"event": "deny"' "$run_dir/requests.jsonl"
 jq -r 'select(.event == "deny") | "\(.host):\(.port) \(.reason)"' "$run_dir/requests.jsonl" | sort | uniq -c
 ```

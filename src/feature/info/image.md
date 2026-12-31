@@ -122,7 +122,7 @@ connect it; `sour` never falls back to the default by itself.
 ## What changes in the guest
 
 - The user is `admin`. It gets a random password, stored on the host in
-  `~/Library/Application Support/sour/images/<name>.password`.
+  `~/.sour/images/<name>.password`.
 - The proxy's CA certificate is trusted. Its private key stays on the host.
 - Every network service uses the HTTP and HTTPS proxy `198.18.0.1:8080`.
 - Shells get `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and CA bundle variables from `/etc/sour/env.sh`.
@@ -135,5 +135,5 @@ a second boot behind the proxy.
 - `<name>-building exists`: another build is running, or one was killed. If none is running, remove
   it with `tart delete <name>-building`.
 - `not enough disk space`: free space, or keep the images on a larger drive (below).
-- Rebuild after deleting `~/Library/Application Support/sour`, which makes a new CA. For a newer
+- Rebuild after deleting `~/.sour`, which makes a new CA. For a newer
   upstream image, `tart pull ghcr.io/cirruslabs/macos-<os>-<flavor>:latest` first.

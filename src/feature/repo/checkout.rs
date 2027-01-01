@@ -61,6 +61,20 @@ impl Checkout {
         self.entry(Entry::Image)
     }
 
+    /// Whether `sour.toml` names a policy file.
+    pub fn has_policy(&self) -> Result<bool, RepoError> {
+        self.offers(Entry::Policy)
+    }
+
+    /// Whether `sour.toml` names an image definition.
+    pub fn has_image(&self) -> Result<bool, RepoError> {
+        self.offers(Entry::Image)
+    }
+
+    fn offers(&self, entry: Entry) -> Result<bool, RepoError> {
+        Ok(self.manifest()?.path(entry).is_some())
+    }
+
     /// The real location of a file the repository refers to. Everything read from a checkout goes
     /// through here: a path or a symlink that leads elsewhere would hand the repository files
     /// from the Mac.
@@ -84,12 +98,16 @@ impl Checkout {
         path.strip_prefix(&self.root).unwrap_or(path).to_owned()
     }
 
-    fn entry(&self, entry: Entry) -> Result<PathBuf, RepoError> {
+    fn manifest(&self) -> Result<Manifest, RepoError> {
         let file = self.confine(Path::new(Manifest::FILE))?;
-        let manifest = Manifest::load(&file).map_err(|reason| RepoError::Manifest {
+        Manifest::load(&file).map_err(|reason| RepoError::Manifest {
             repo: self.repo.clone(),
             reason,
-        })?;
+        })
+    }
+
+    fn entry(&self, entry: Entry) -> Result<PathBuf, RepoError> {
+        let manifest = self.manifest()?;
         let path = manifest.path(entry).ok_or_else(|| RepoError::NoEntry {
             repo: self.repo.clone(),
             key: entry.key(),

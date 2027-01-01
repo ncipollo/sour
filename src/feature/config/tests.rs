@@ -1,6 +1,8 @@
 use std::fs;
+use std::path::PathBuf;
 
 use super::*;
+use crate::feature::command::{CommandRunner, SystemRunner};
 use crate::feature::image::Flavor;
 use crate::feature::policy::compile;
 
@@ -23,11 +25,12 @@ fn shared() -> Shared<'static> {
         data_dir: None,
         refresh: OFFLINE,
         commit: None,
+        base: None,
     }
 }
 
 fn hosts(config: &Config) -> Vec<String> {
-    let loaded = config.policy(None, OFFLINE).unwrap().unwrap();
+    let loaded = config.policy(None, None, OFFLINE).unwrap().unwrap();
     let compiled = compile(&loaded.policy).unwrap();
     compiled
         .allow
@@ -48,7 +51,7 @@ fn an_empty_config_has_no_sections() {
     let (_folder, config) = config("version = 1", &[]);
     assert!(config.policy_section().is_none());
     assert!(config.image_section().is_none());
-    assert!(config.policy(None, OFFLINE).unwrap().is_none());
+    assert!(config.policy(None, None, OFFLINE).unwrap().is_none());
     assert!(config.image(&shared()).unwrap().is_none());
 }
 
@@ -149,7 +152,7 @@ fn a_missing_file_is_reported() {
         "version = 1\npolicy = 'gone.toml'\nimage = 'gone.toml'",
         &[],
     );
-    let error = config.policy(None, OFFLINE).unwrap_err().to_string();
+    let error = config.policy(None, None, OFFLINE).unwrap_err().to_string();
     assert!(error.contains("gone.toml"), "{error}");
     let error = config.image(&shared()).unwrap_err().to_string();
     assert!(error.contains("gone.toml"), "{error}");
@@ -161,7 +164,7 @@ fn errors_in_a_section_are_reported_in_one_line() {
         "version = 1\n[policy]\nallow_all = true\n[image]\nname = 'a'\nflavour = 'x'\n",
         &[],
     );
-    let policy = config.policy(None, OFFLINE).unwrap_err().to_string();
+    let policy = config.policy(None, None, OFFLINE).unwrap_err().to_string();
     assert!(policy.contains("unknown field `allow_all`"), "{policy}");
     let image = config.image(&shared()).unwrap_err().to_string();
     assert!(image.contains("unknown field `flavour`"), "{image}");
@@ -173,7 +176,11 @@ fn bad_config_files_are_refused() {
     let cases = [
         ("", "missing `version`"),
         ("version = 2\nfuture = true", "unsupported version 2"),
-        ("version = 1\nextends = 'a/b'", "unknown field `extends`"),
+        (
+            "version = 1\nextends_secrets = true",
+            "`extends_secrets` needs `extends`",
+        ),
+        ("version = 1\nextends = 'not a repo'", "invalid repository"),
         (
             "version = 1\npolicy = 3",
             "`policy` must be a path or a table",
@@ -195,4 +202,186 @@ fn bad_config_files_are_refused() {
 fn a_missing_config_names_the_path() {
     let error = Config::load(Path::new("/nonexistent/sour.toml")).unwrap_err();
     assert!(error.to_string().contains("/nonexistent/sour.toml"));
+}
+
+/// A configuration repository with a `sour.toml`, a cache, and a config that extends the repository.
+struct Remote {
+    dir: tempfile::TempDir,
+}
+
+impl Remote {
+    fn new(manifest: &str, files: &[(&str, &str)]) -> Self {
+        let remote = Self {
+            dir: tempfile::tempdir().unwrap(),
+        };
+        fs::create_dir(remote.origin()).unwrap();
+        fs::write(remote.origin().join("sour.toml"), manifest).unwrap();
+        for (name, body) in files {
+            fs::write(remote.origin().join(name), body).unwrap();
+        }
+        let origin = remote.origin();
+        let run = |args: &[&str]| {
+            let base = [
+                "-C",
+                origin.to_str().unwrap(),
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@example.com",
+                "-c",
+                "commit.gpgsign=false",
+            ];
+            SystemRunner
+                .stdout("git", &[&base[..], args].concat())
+                .unwrap();
+        };
+        run(&["init", "--quiet", "--initial-branch=main"]);
+        run(&["add", "--all"]);
+        run(&["commit", "--quiet", "--message", "change"]);
+        remote
+    }
+
+    fn origin(&self) -> PathBuf {
+        self.dir.path().join("origin")
+    }
+
+    fn data(&self) -> PathBuf {
+        self.dir.path().join("data")
+    }
+
+    /// A config, in the same folder, that extends the repository.
+    fn config(&self, body: &str) -> Config {
+        let path = self.dir.path().join("sour.toml");
+        let url = format!("file://{}", self.origin().display());
+        fs::write(&path, format!("version = 1\nextends = '{url}'\n{body}")).unwrap();
+        Config::load(&path).unwrap()
+    }
+
+    fn checkout(&self, config: &Config) -> Checkout {
+        let data = self.data();
+        config
+            .checkout(Some(&data), Refresh::Fetch, None)
+            .unwrap()
+            .unwrap()
+    }
+
+    fn policy_hosts(&self, config: &Config, base: &Checkout) -> Option<Vec<String>> {
+        let data = self.data();
+        let loaded = config
+            .policy(Some(base), Some(&data), Refresh::Fetch)
+            .unwrap()?;
+        let compiled = compile(&loaded.policy).unwrap();
+        Some(
+            compiled
+                .allow
+                .iter()
+                .map(|rule| rule.host.clone())
+                .collect(),
+        )
+    }
+
+    fn image(&self, config: &Config, base: &Checkout) -> Result<Option<Definition>, ImageError> {
+        let data = self.data();
+        let shared = Shared {
+            data_dir: Some(&data),
+            refresh: Refresh::Fetch,
+            commit: None,
+            base: Some(base),
+        };
+        config.image(&shared)
+    }
+}
+
+const BOTH: &str = "version = 1\npolicy = 'policy.toml'\nimage = 'image.toml'\n";
+const BASE_FILES: [(&str, &str); 3] = [
+    ("policy.toml", "version = 1\n[[allow]]\nhost = 'base.com'\n"),
+    (
+        "image.toml",
+        "version = 1\nname = 'base'\npackages = ['jq']\n",
+    ),
+    ("setup.sh", "echo base"),
+];
+
+#[test]
+fn a_top_level_extends_applies_to_the_policy_and_the_image() {
+    let remote = Remote::new(BOTH, &BASE_FILES);
+    let config = remote
+        .config("[policy]\n[[policy.allow]]\nhost = 'mine.com'\n[image]\npackages = ['ripgrep']\n");
+    let base = remote.checkout(&config);
+    assert_eq!(
+        remote.policy_hosts(&config, &base).unwrap(),
+        ["base.com", "mine.com"]
+    );
+    let image = remote.image(&config, &base).unwrap().unwrap();
+    assert_eq!(image.name, "base");
+    assert!(image.steps[0].script.contains("'jq' 'ripgrep'"));
+    assert_eq!(image.checkout.unwrap().commit(), base.commit());
+}
+
+#[test]
+fn a_config_without_sections_is_the_repositorys() {
+    let remote = Remote::new(BOTH, &BASE_FILES);
+    let config = remote.config("");
+    let base = remote.checkout(&config);
+    assert_eq!(remote.policy_hosts(&config, &base).unwrap(), ["base.com"]);
+    assert_eq!(remote.image(&config, &base).unwrap().unwrap().name, "base");
+}
+
+#[test]
+fn a_repository_with_one_entry_leaves_the_other_side_alone() {
+    let remote = Remote::new("version = 1\npolicy = 'policy.toml'\n", &BASE_FILES);
+    let config = remote.config("");
+    let base = remote.checkout(&config);
+    assert_eq!(remote.policy_hosts(&config, &base).unwrap(), ["base.com"]);
+    assert!(remote.image(&config, &base).unwrap().is_none());
+}
+
+#[test]
+fn a_section_with_its_own_extends_uses_that_repository() {
+    let remote = Remote::new(BOTH, &BASE_FILES);
+    let other = Remote::new(
+        "version = 1\npolicy = 'p.toml'\n",
+        &[("p.toml", "version = 1\n[[allow]]\nhost = 'other.com'\n")],
+    );
+    let url = format!("file://{}", other.origin().display());
+    let config = remote.config(&format!("[policy]\nextends = '{url}'\n"));
+    let base = remote.checkout(&config);
+    assert_eq!(remote.policy_hosts(&config, &base).unwrap(), ["other.com"]);
+    assert_eq!(remote.image(&config, &base).unwrap().unwrap().name, "base");
+}
+
+#[test]
+fn the_repositorys_secrets_need_extends_secrets() {
+    let inject = "[[allow]]\nhost = 'a.com'\n[[inject]]\nhost = 'a.com'\nheader = 'X-Key'\nvalue = '${{env:KEY}}'\n";
+    let remote = Remote::new(
+        BOTH,
+        &[
+            ("policy.toml", &format!("version = 1\n{inject}")),
+            BASE_FILES[1],
+        ],
+    );
+    let refused = remote.config("");
+    let base = remote.checkout(&refused);
+    let data = remote.data();
+    let error = refused
+        .policy(Some(&base), Some(&data), Refresh::Fetch)
+        .unwrap_err();
+    assert!(error.to_string().contains("inject"), "{error}");
+    let allowed = remote.config("extends_secrets = true\n");
+    let base = remote.checkout(&allowed);
+    assert!(remote.policy_hosts(&allowed, &base).is_some());
+}
+
+#[test]
+fn without_extends_there_is_no_checkout() {
+    let (_folder, config) = config("version = 1", &[]);
+    assert!(config.checkout(None, OFFLINE, None).unwrap().is_none());
+}
+
+#[test]
+fn a_checkout_needs_somewhere_to_cache_the_repository() {
+    let remote = Remote::new(BOTH, &BASE_FILES);
+    let config = remote.config("");
+    let error = config.checkout(None, Refresh::Fetch, None).unwrap_err();
+    assert!(error.to_string().contains("HOME"), "{error}");
 }

@@ -49,27 +49,34 @@ pub fn load_extended(
     data_dir: Option<&Path>,
     refresh: Refresh,
 ) -> Result<Loaded, PolicyError> {
-    extend(load(path)?, data_dir, refresh)
+    extend(load(path)?, None, data_dir, refresh)
 }
 
-/// `local` on top of the policy it extends, if any.
+/// `local` on top of the policy it extends, if any. One that names no repository of its own
+/// extends `shared`, a checkout that the caller has already made.
 pub fn extend(
     mut local: Policy,
+    shared: Option<&Checkout>,
     data_dir: Option<&Path>,
     refresh: Refresh,
 ) -> Result<Loaded, PolicyError> {
-    let Some(reference) = local.extends.take() else {
-        return Ok(Loaded {
-            policy: local,
-            checkout: None,
-            dropped: Vec::new(),
-        });
+    let checkout = match (local.extends.take(), shared) {
+        (Some(reference), _) => {
+            let data_dir = data_dir.ok_or(PolicyError::NoHome)?;
+            Repos::new(&GitRunner, data_dir).checkout(&reference, refresh)?
+        }
+        (None, Some(shared)) => shared.clone(),
+        (None, None) => {
+            return Ok(Loaded {
+                policy: local,
+                checkout: None,
+                dropped: Vec::new(),
+            });
+        }
     };
-    let data_dir = data_dir.ok_or(PolicyError::NoHome)?;
-    let checkout = Repos::new(&GitRunner, data_dir).checkout(&reference, refresh)?;
     let base = load_base(&checkout)?;
     if !base.inject.is_empty() && !local.extends_secrets {
-        return Err(PolicyError::SecretsNotAllowed(reference.to_string()));
+        return Err(PolicyError::SecretsNotAllowed(checkout.repo().to_owned()));
     }
     let (policy, dropped) = overlay(base, local);
     Ok(Loaded {

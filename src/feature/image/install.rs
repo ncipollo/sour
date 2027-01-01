@@ -40,6 +40,7 @@ pub fn install(
         data_dir: Some(&data_dir),
         refresh: Refresh::Offline,
         commit: base_commit,
+        base: None,
     };
     let definition_path = definition;
     let definition = Definition::load(definition, &shared)?;

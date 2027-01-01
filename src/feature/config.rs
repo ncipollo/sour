@@ -2,6 +2,10 @@
 //!
 //! Each section names a file in the format the command already reads, holds the same settings
 //! inline, or does both. With both, what is written inline goes on top of the file.
+//!
+//! A top-level `extends` names a repository that both sections build on, using the policy and the
+//! image definition its `sour.toml` names. The repository is checked out once, by [`Config::checkout`],
+//! so that both sides use the same commit. A section with an `extends` of its own uses that instead.
 
 mod error;
 mod section;
@@ -12,11 +16,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
-use toml::Value;
+use toml::{Table, Value};
 
 use crate::feature::image::{Definition, ImageError, Shared};
-use crate::feature::policy::{self, Loaded, PolicyError};
-use crate::feature::repo::Refresh;
+use crate::feature::policy::{self, Loaded, Policy, PolicyError};
+use crate::feature::repo::{Checkout, GitRunner, Reference, Refresh, Repos};
 
 pub use error::ConfigError;
 pub use section::Section;
@@ -28,6 +32,9 @@ const VERSION: i64 = 1;
 struct Raw {
     #[serde(rename = "version")]
     _version: i64,
+    extends: Option<Reference>,
+    #[serde(default)]
+    extends_secrets: bool,
     policy: Option<Value>,
     image: Option<Value>,
 }
@@ -36,6 +43,9 @@ struct Raw {
 pub struct Config {
     /// Where the config is, so that relative paths and what policy files include can be found.
     path: PathBuf,
+    extends: Option<Reference>,
+    /// Lets the repository's policy have `[[inject]]` rules.
+    extends_secrets: bool,
     policy: Option<Section>,
     image: Option<Section>,
 }
@@ -52,11 +62,18 @@ impl Config {
     /// `path` is where the text came from.
     pub fn parse(text: &str, path: &Path) -> Result<Self, ConfigError> {
         let raw = read_raw(text)?;
+        if raw.extends_secrets && raw.extends.is_none() {
+            return Err(ConfigError::Invalid(
+                "`extends_secrets` needs `extends`".to_owned(),
+            ));
+        }
         let section = |name: &str, value: Option<Value>| {
             value.map(|value| Section::parse(name, value)).transpose()
         };
         Ok(Self {
             path: path.to_owned(),
+            extends: raw.extends,
+            extends_secrets: raw.extends_secrets,
             policy: section("policy", raw.policy)?,
             image: section("image", raw.image)?,
         })
@@ -74,30 +91,86 @@ impl Config {
         self.image.as_ref()
     }
 
-    /// The policy, with the policy it extends merged in. `None` without a `policy` section.
-    pub fn policy(
+    /// The repository that `extends` names, checked out. `commit` pins it, to read again what an
+    /// earlier step read. `None` without `extends`.
+    pub fn checkout(
         &self,
         data_dir: Option<&Path>,
         refresh: Refresh,
-    ) -> Result<Option<Loaded>, PolicyError> {
-        let Some(section) = &self.policy else {
+        commit: Option<&str>,
+    ) -> Result<Option<Checkout>, ConfigError> {
+        let Some(reference) = &self.extends else {
             return Ok(None);
         };
-        let inline = policy::from_table(section.inline(), &self.path)?;
-        let local = match section.file() {
-            Some(file) => policy::layer(policy::load(&self.folder().join(file))?, inline),
-            None => inline,
-        };
-        policy::extend(local, data_dir, refresh).map(Some)
+        let data_dir = data_dir.ok_or(ConfigError::NoHome)?;
+        let pinned = commit.map(|commit| reference.pinned(commit));
+        let reference = pinned.as_ref().unwrap_or(reference);
+        let checkout = Repos::new(&GitRunner, data_dir).checkout(reference, refresh)?;
+        Ok(Some(checkout))
     }
 
-    /// The image definition. `None` without an `image` section.
-    pub fn image(&self, shared: &Shared) -> Result<Option<Definition>, ImageError> {
-        let Some(section) = &self.image else {
-            return Ok(None);
+    /// The policy, with the policy it extends merged in. `base` is what [`checkout`] returned. It
+    /// is skipped if the repository has no policy. `None` if there is nothing to use: no `policy`
+    /// section, and no base policy.
+    ///
+    /// [`checkout`]: Config::checkout
+    pub fn policy(
+        &self,
+        base: Option<&Checkout>,
+        data_dir: Option<&Path>,
+        refresh: Refresh,
+    ) -> Result<Option<Loaded>, PolicyError> {
+        let base = match base {
+            Some(base) if base.has_policy()? => Some(base),
+            _ => None,
         };
-        let file = section.file().map(PathBuf::as_path);
-        Definition::load_section(self.folder(), file, section.inline(), shared).map(Some)
+        if self.policy.is_none() && base.is_none() {
+            return Ok(None);
+        }
+        let mut local = self.local_policy()?;
+        if local.extends.is_none() {
+            local.extends_secrets |= self.extends_secrets;
+        }
+        policy::extend(local, base, data_dir, refresh).map(Some)
+    }
+
+    /// What the `policy` section says, with no repository applied.
+    fn local_policy(&self) -> Result<Policy, PolicyError> {
+        let Some(section) = &self.policy else {
+            return policy::from_table(&toml::Table::new(), &self.path);
+        };
+        let inline = policy::from_table(section.inline(), &self.path)?;
+        Ok(match section.file() {
+            Some(file) => policy::layer(policy::load(&self.folder().join(file))?, inline),
+            None => inline,
+        })
+    }
+
+    /// The image definition. `shared.base` is what [`checkout`] returned. It is skipped if the
+    /// repository has no image definition. `None` if there is nothing to use: no `image` section,
+    /// and no base definition.
+    ///
+    /// [`checkout`]: Config::checkout
+    pub fn image(&self, shared: &Shared) -> Result<Option<Definition>, ImageError> {
+        let base = match shared.base {
+            Some(base) if base.has_image()? => Some(base),
+            _ => None,
+        };
+        if self.image.is_none() && base.is_none() {
+            return Ok(None);
+        }
+        let shared = Shared {
+            base,
+            data_dir: shared.data_dir,
+            refresh: shared.refresh,
+            commit: shared.commit,
+        };
+        let none = (None, Table::new());
+        let (file, inline) = match &self.image {
+            Some(section) => (section.file().map(PathBuf::as_path), section.inline()),
+            None => (none.0, &none.1),
+        };
+        Definition::load_section(self.folder(), file, inline, &shared).map(Some)
     }
 }
 

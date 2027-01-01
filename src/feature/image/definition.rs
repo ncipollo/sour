@@ -44,6 +44,8 @@ pub struct Shared<'a> {
     pub refresh: Refresh,
     /// Use this commit, whatever the definition names.
     pub commit: Option<&'a str>,
+    /// What a definition that names no repository of its own extends, if anything.
+    pub base: Option<&'a Checkout>,
 }
 
 /// What a definition says itself, as opposed to what it gets from a repository it extends.
@@ -106,10 +108,11 @@ impl Definition {
 
     fn finish(local: Local, shared: &Shared) -> Result<Self, ImageError> {
         let Local { mut source, steps } = local;
-        let Some(reference) = source.extends.take() else {
-            return assemble(source, steps, None);
+        let checkout = match (source.extends.take(), shared.base) {
+            (Some(reference), _) => checkout(&reference, shared)?,
+            (None, Some(base)) => base.clone(),
+            (None, None) => return assemble(source, steps, None),
         };
-        let checkout = checkout(&reference, shared)?;
         let (base, mut base_steps) = load_base(&checkout)?;
         base_steps.extend(steps);
         assemble(source.on_top_of(base), base_steps, Some(checkout))

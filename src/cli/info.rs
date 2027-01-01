@@ -16,6 +16,7 @@ pub struct InfoArgs {
 enum InfoTopic {
     General,
     Setup,
+    Config,
     Image,
     Policy,
     Secrets,

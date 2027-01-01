@@ -7,11 +7,12 @@ use std::path::{Path, PathBuf};
 
 use tokio::task;
 
+use crate::feature::config::{Config, ConfigError, Input};
 use crate::feature::data_dir;
 use crate::feature::doctor::{self, Context};
 use crate::feature::policy::{self, CompiledPolicy, Loaded};
 use crate::feature::proxy::Recording;
-use crate::feature::repo::Checkout;
+use crate::feature::repo::{Checkout, Refresh};
 use crate::feature::request_log::{self, RequestLog, RunKind, RunRecord};
 use crate::feature::run::save::Save;
 use crate::feature::run::{Env, RunError, RunRequest};
@@ -90,7 +91,7 @@ impl Plan {
                 run_id: run_id.clone(),
                 kind: RunKind::Run,
                 image: image.as_str().to_owned(),
-                policy: request.policy.display().to_string(),
+                policy: request.policy.path().display().to_string(),
             })
             .await?;
         record(&run_dir, checkout.as_ref())?;
@@ -130,12 +131,33 @@ impl Plan {
 
 /// Off the async threads, so that a slow fetch can still be interrupted.
 async fn load_policy(request: &RunRequest, data_dir: &Path) -> Result<Loaded, RunError> {
-    let (path, refresh) = (request.policy.clone(), request.refresh);
+    let (input, refresh) = (request.policy.clone(), request.refresh);
     let data_dir = data_dir.to_owned();
-    task::spawn_blocking(move || policy::load_extended(&path, Some(&data_dir), refresh))
-        .await
-        .map_err(|error| RunError::Start(io::Error::other(error)))?
-        .map_err(RunError::Policy)
+    task::spawn_blocking(move || match input {
+        Input::File(path) => {
+            policy::load_extended(&path, Some(&data_dir), refresh).map_err(RunError::Policy)
+        }
+        Input::Config(path) => load_config_policy(&path, &data_dir, refresh),
+    })
+    .await
+    .map_err(|error| RunError::Start(io::Error::other(error)))?
+}
+
+/// The policy of a config, with what its `extends` brings.
+fn load_config_policy(path: &Path, data_dir: &Path, refresh: Refresh) -> Result<Loaded, RunError> {
+    let config = Config::load(path).map_err(RunError::Config)?;
+    let base = config
+        .checkout(Some(data_dir), refresh, None)
+        .map_err(RunError::Config)?;
+    let loaded = config
+        .policy(base.as_ref(), Some(data_dir), refresh)
+        .map_err(RunError::Policy)?;
+    loaded.ok_or_else(|| {
+        RunError::Config(ConfigError::NoSection {
+            path: path.to_owned(),
+            name: "policy",
+        })
+    })
 }
 
 /// Keeps which commit of a repository the run used.

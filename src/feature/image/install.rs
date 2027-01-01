@@ -11,9 +11,10 @@ use tokio::runtime::Runtime;
 use tokio::time;
 
 use crate::feature::command::{CommandRunner, DetachedRunner};
+use crate::feature::config::Input;
 use crate::feature::data_dir::{self, data_dir};
-use crate::feature::image::ImageError;
 use crate::feature::image::definition::{Definition, Shared, Step};
+use crate::feature::image::{ImageError, no_image};
 use crate::feature::machine::{Machine, Network, SystemMachine, Vm};
 use crate::feature::proxy::mitmdump::{Mitmdump, any_loopback_port};
 use crate::feature::proxy::{Proxy, ProxyConfig, ProxyHandle, Recording};
@@ -30,7 +31,7 @@ const SETTLE: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 10 });
 /// of the extended repository that the build started from.
 pub fn install(
     name: &str,
-    definition: &Path,
+    input: &Input,
     base_commit: Option<&str>,
     final_name: Option<&str>,
 ) -> Result<(), ImageError> {
@@ -42,8 +43,13 @@ pub fn install(
         commit: base_commit,
         base: None,
     };
-    let definition_path = definition;
-    let definition = Definition::load(definition, &shared)?;
+    let (definition, definition_path) = match input {
+        Input::File(path) => (Definition::load(path, &shared)?, path),
+        Input::Config(path) => {
+            let definition = Definition::load_config(path, &shared)?;
+            (definition.ok_or_else(|| no_image(path))?, path)
+        }
+    };
     let run_id = build_id();
     let log_dir = data_dir::new_log_dir(&data_dir, &run_id).map_err(ImageError::Start)?;
     record(&log_dir, definition.checkout.as_ref())?;

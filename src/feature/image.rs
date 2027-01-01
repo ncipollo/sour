@@ -17,6 +17,7 @@ use std::process::Command;
 
 use serde::Deserialize;
 
+use crate::feature::config::{Config, ConfigError};
 use crate::feature::doctor::{self, Context};
 use crate::feature::interrupt;
 use crate::feature::repo::Refresh;
@@ -77,9 +78,48 @@ pub struct BuildOptions {
     /// Replace an existing image without asking.
     pub assume_yes: bool,
     /// What to install. It names the image and its upstream, in place of the fields above.
-    pub definition: Option<PathBuf>,
+    pub definition: Option<DefinitionSource>,
     /// Use the cached copy of a repository the definition extends.
     pub offline: bool,
+}
+
+/// Where the definition of an image is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DefinitionSource {
+    /// A file in the image definition format: `--file`.
+    File(PathBuf),
+    /// The `image` section of a config.
+    Config {
+        path: PathBuf,
+        /// Found in the working directory, not named. Without an `image` section it is not an
+        /// error: the default image is built.
+        implicit: bool,
+    },
+}
+
+impl DefinitionSource {
+    /// The file, else the config that was named, else `sour.toml` in the working directory if
+    /// nothing else says what to build (`other_options`: the flavor, version or name).
+    pub fn choose(
+        file: Option<PathBuf>,
+        config: Option<PathBuf>,
+        other_options: bool,
+    ) -> Option<Self> {
+        if let Some(file) = file {
+            return Some(Self::File(file));
+        }
+        if let Some(path) = config {
+            return Some(Self::Config {
+                path,
+                implicit: false,
+            });
+        }
+        let path = Config::default_path().filter(|_| !other_options)?;
+        Some(Self::Config {
+            path,
+            implicit: true,
+        })
+    }
 }
 
 impl BuildOptions {
@@ -96,10 +136,10 @@ impl BuildOptions {
         args
     }
 
-    /// Takes the name and upstream from the definition file, which is checked in full here so
-    /// that a mistake in it shows before anything is downloaded.
+    /// Takes the name and upstream from the definition, which is checked in full here so that a
+    /// mistake in it shows before anything is downloaded.
     fn resolve(&self, data_dir: Option<&Path>) -> Result<Vec<String>, ImageError> {
-        let Some(path) = &self.definition else {
+        let Some(source) = &self.definition else {
             return Ok(self.script_args());
         };
         let shared = Shared {
@@ -108,7 +148,9 @@ impl BuildOptions {
             commit: None,
             base: None,
         };
-        let definition = Definition::load(path, &shared)?;
+        let Some((definition, option, path)) = load_source(source, &shared)? else {
+            return Ok(self.script_args());
+        };
         let resolved = Self {
             flavor: definition.flavor,
             os: definition.os,
@@ -119,7 +161,7 @@ impl BuildOptions {
             .to_str()
             .ok_or_else(|| ImageError::Definition("its path is not valid UTF-8".to_owned()))?;
         let mut args = resolved.script_args();
-        args.extend(["--definition".to_owned(), path.to_owned()]);
+        args.extend([option.to_owned(), path.to_owned()]);
         if let Some(checkout) = &definition.checkout {
             eprintln!("sour: using {}", checkout.describe());
             // So that the install step reads what was read here.
@@ -127,6 +169,34 @@ impl BuildOptions {
         }
         Ok(args)
     }
+}
+
+/// The definition, the build script's option that names where it came from, and the path. `None`
+/// for a config that was not named and has no image.
+fn load_source<'a>(
+    source: &'a DefinitionSource,
+    shared: &Shared,
+) -> Result<Option<(Definition, &'static str, &'a Path)>, ImageError> {
+    match source {
+        DefinitionSource::File(path) => {
+            let definition = Definition::load(path, shared)?;
+            Ok(Some((definition, "--definition", path)))
+        }
+        DefinitionSource::Config { path, implicit } => {
+            match Definition::load_config(path, shared)? {
+                Some(definition) => Ok(Some((definition, "--config", path))),
+                None if *implicit => Ok(None),
+                None => Err(no_image(path)),
+            }
+        }
+    }
+}
+
+fn no_image(path: &Path) -> ImageError {
+    ImageError::Config(ConfigError::NoSection {
+        path: path.to_owned(),
+        name: "image",
+    })
 }
 
 /// Runs the prerequisite checks and then the build script.
@@ -158,7 +228,7 @@ mod tests {
         let file = dir.path().join("image.toml");
         std::fs::write(&file, "version = 1\nname = 'dev'\nflavor = 'xcode'").unwrap();
         let options = BuildOptions {
-            definition: Some(file.clone()),
+            definition: Some(DefinitionSource::File(file.clone())),
             ..BuildOptions::default()
         };
         assert_eq!(
@@ -174,6 +244,70 @@ mod tests {
                 file.to_str().unwrap()
             ]
         );
+    }
+
+    fn config(body: &str) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("sour.toml");
+        std::fs::write(&file, format!("version = 1\n{body}")).unwrap();
+        (dir, file)
+    }
+
+    fn from_config(path: &Path, implicit: bool) -> BuildOptions {
+        BuildOptions {
+            definition: Some(DefinitionSource::Config {
+                path: path.to_owned(),
+                implicit,
+            }),
+            ..BuildOptions::default()
+        }
+    }
+
+    #[test]
+    fn a_config_names_the_image_and_its_upstream() {
+        let (_dir, file) = config("[image]\nname = 'dev'\nos = 'tahoe'\n");
+        let args = from_config(&file, false).resolve(None).unwrap();
+        assert_eq!(
+            args,
+            [
+                "--flavor",
+                "base",
+                "--os",
+                "tahoe",
+                "--name",
+                "dev",
+                "--config",
+                file.to_str().unwrap()
+            ]
+        );
+    }
+
+    #[test]
+    fn a_config_without_an_image_is_an_error_only_when_it_was_named() {
+        let (_dir, file) = config("[policy]\n");
+        let error = from_config(&file, false).resolve(None).unwrap_err();
+        assert!(error.to_string().contains("no `image` section"), "{error}");
+        assert_eq!(
+            from_config(&file, true).resolve(None).unwrap(),
+            BuildOptions::default().script_args()
+        );
+    }
+
+    #[test]
+    fn the_source_is_the_file_then_the_config_then_sour_toml() {
+        let named = |path: &str| Some(PathBuf::from(path));
+        let file = DefinitionSource::choose(named("i.toml"), None, false);
+        assert_eq!(file, Some(DefinitionSource::File("i.toml".into())));
+        let config = DefinitionSource::choose(None, named("c.toml"), false);
+        assert_eq!(
+            config,
+            Some(DefinitionSource::Config {
+                path: "c.toml".into(),
+                implicit: false
+            })
+        );
+        // Options say what to build, so `sour.toml` is not looked for.
+        assert_eq!(DefinitionSource::choose(None, None, true), None);
     }
 
     #[test]

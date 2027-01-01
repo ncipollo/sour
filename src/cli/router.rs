@@ -108,6 +108,11 @@ mod tests {
     fn subcommands_parse() {
         for args in [
             &["sour", "run", "--policy", "policy.toml"][..],
+            &["sour", "run"],
+            &["sour", "run", "team/sour.toml", "--headless"],
+            &["sour", "image", "build", "team/sour.toml", "--yes"],
+            &["sour", "image", "build", "--file", "image.toml"],
+            &["sour", "image", "build", "--flavor", "xcode"],
             &["sour", "setup"],
             &["sour", "doctor"],
             &["sour", "image", "build"],
@@ -147,6 +152,27 @@ mod tests {
             &["sour", "instructions"],
         ] {
             assert!(Cli::try_parse_from(args).is_ok(), "{args:?} should parse");
+        }
+    }
+
+    #[test]
+    fn a_config_and_a_single_file_cannot_both_be_given() {
+        for args in [
+            &["sour", "run", "sour.toml", "--policy", "policy.toml"][..],
+            &[
+                "sour",
+                "image",
+                "build",
+                "sour.toml",
+                "--file",
+                "image.toml",
+            ],
+            &["sour", "image", "build", "sour.toml", "--flavor", "xcode"],
+        ] {
+            assert!(
+                Cli::try_parse_from(args).is_err(),
+                "{args:?} should not parse"
+            );
         }
     }
 

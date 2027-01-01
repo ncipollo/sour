@@ -5,9 +5,10 @@ use clap::{Args, Subcommand, ValueEnum};
 
 use crate::cli::report;
 use crate::feature::command::SystemRunner;
+use crate::feature::config::Input;
 use crate::feature::data_dir::data_dir;
 use crate::feature::doctor::{Context, DEFAULT_IMAGE, Platform};
-use crate::feature::image::{self, BuildOptions, Flavor, Os};
+use crate::feature::image::{self, BuildOptions, DefinitionSource, Flavor, Os};
 
 #[derive(Args)]
 pub struct ImageArgs {
@@ -19,12 +20,16 @@ pub struct ImageArgs {
 enum ImageCommand {
     /// Build the golden VM image.
     Build {
-        /// The upstream image to start from.
-        #[arg(long, value_enum, default_value_t = FlavorArg::Base)]
-        flavor: FlavorArg,
-        /// The macOS version of the upstream image.
-        #[arg(long, value_enum, default_value_t = OsArg::GoldenGate)]
-        os: OsArg,
+        /// The config whose `image` section describes the image [default: sour.toml in the
+        /// working directory, if there is one and no option below is given].
+        #[arg(conflicts_with_all = ["file", "flavor", "os", "name"])]
+        config: Option<PathBuf>,
+        /// The upstream image to start from [default: base].
+        #[arg(long, value_enum)]
+        flavor: Option<FlavorArg>,
+        /// The macOS version of the upstream image [default: golden-gate].
+        #[arg(long, value_enum)]
+        os: Option<OsArg>,
         /// Name of the local image [default: sour-golden-<flavor>, or
         /// sour-golden-<os>-<flavor> for another version than golden-gate].
         #[arg(long)]
@@ -32,12 +37,12 @@ enum ImageCommand {
         /// Replace an existing image without asking.
         #[arg(long)]
         yes: bool,
-        /// A file describing the image: its name, flavor, packages, setup scripts and what they
-        /// may reach.
+        /// An image definition file on its own, in place of a config: its name, flavor,
+        /// packages, setup scripts and what they may reach.
         #[arg(long, conflicts_with_all = ["flavor", "os", "name"])]
         file: Option<PathBuf>,
-        /// Use the cached copy of a repository the file extends, without fetching.
-        #[arg(long, requires = "file")]
+        /// Use the cached copy of a repository the config or file extends, without fetching.
+        #[arg(long)]
         offline: bool,
     },
     /// Used by the build script: create the proxy CA and print the certificate's path.
@@ -50,8 +55,11 @@ enum ImageCommand {
     #[command(hide = true)]
     Install {
         name: String,
+        #[arg(long, required_unless_present = "config", conflicts_with = "config")]
+        file: Option<PathBuf>,
+        /// A config whose `image` section to apply.
         #[arg(long)]
-        file: PathBuf,
+        config: Option<PathBuf>,
         /// The commit of the extended repository to use.
         #[arg(long)]
         base_commit: Option<String>,
@@ -98,33 +106,41 @@ impl From<OsArg> for Os {
 pub fn run(args: ImageArgs) -> ExitCode {
     match args.command {
         ImageCommand::Build {
+            config,
             flavor,
             os,
             name,
             yes,
             file,
             offline,
-        } => report(build(BuildOptions {
-            flavor: flavor.into(),
-            os: os.into(),
-            name,
-            assume_yes: yes,
-            definition: file,
-            offline,
-        })),
+        } => {
+            let options = flavor.is_some() || os.is_some() || name.is_some();
+            report(build(BuildOptions {
+                flavor: flavor.map(Flavor::from).unwrap_or_default(),
+                os: os.map(Os::from).unwrap_or_default(),
+                name,
+                assume_yes: yes,
+                definition: DefinitionSource::choose(file, config, options),
+                offline,
+            }))
+        }
         ImageCommand::EnsureCa => report(image::ensure_ca().map(|path| print_path(&path))),
         ImageCommand::Boot { name } => report(image::boot(&name)),
         ImageCommand::Install {
             name,
             file,
+            config,
             base_commit,
             image,
-        } => report(image::install(
-            &name,
-            &file,
-            base_commit.as_deref(),
-            image.as_deref(),
-        )),
+        } => {
+            // One of the two is always there: clap requires it.
+            let install = Input::choose(file, config)
+                .map_err(image::ImageError::from)
+                .and_then(|input| {
+                    image::install(&name, &input, base_commit.as_deref(), image.as_deref())
+                });
+            report(install)
+        }
     }
 }
 

@@ -4,6 +4,7 @@ use std::process::ExitCode;
 use clap::Args;
 
 use crate::cli::report;
+use crate::feature::config::Input;
 use crate::feature::doctor::DEFAULT_IMAGE;
 use crate::feature::repo::Refresh;
 use crate::feature::run::{self, RunRequest, SaveRequest};
@@ -11,9 +12,12 @@ use crate::feature::volume::VolumeMount;
 
 #[derive(Args)]
 pub struct RunArgs {
-    /// The network policy file.
+    /// The config whose `policy` section to use [default: sour.toml in the working directory].
+    #[arg(conflicts_with = "policy")]
+    config: Option<PathBuf>,
+    /// A network policy file on its own, in place of a config.
     #[arg(long)]
-    policy: PathBuf,
+    policy: Option<PathBuf>,
     /// The golden image to clone.
     #[arg(long, default_value = DEFAULT_IMAGE)]
     image: String,
@@ -36,15 +40,22 @@ pub struct RunArgs {
     /// Like --save, but write a new image of this name.
     #[arg(long, value_name = "NAME", conflicts_with = "keep_vm")]
     save_as: Option<String>,
-    /// Use the cached copy of a repository the policy extends, without fetching.
+    /// Use the cached copy of a repository the config or policy extends, without fetching.
     #[arg(long)]
     offline: bool,
 }
 
 pub fn run(args: RunArgs) -> ExitCode {
+    match Input::choose(args.policy.clone(), args.config.clone()) {
+        Ok(policy) => report(run::run(&request(args, policy))),
+        Err(error) => report(Err(error)),
+    }
+}
+
+fn request(args: RunArgs, policy: Input) -> RunRequest {
     let save = args.save.then_some(SaveRequest::Source);
-    report(run::run(&RunRequest {
-        policy: args.policy,
+    RunRequest {
+        policy,
         refresh: Refresh::offline(args.offline),
         image: args.image,
         volumes: args.volumes,
@@ -52,5 +63,5 @@ pub fn run(args: RunArgs) -> ExitCode {
         keep_vm: args.keep_vm,
         remove_leftovers: args.remove_leftovers,
         save: args.save_as.map(SaveRequest::New).or(save),
-    }))
+    }
 }

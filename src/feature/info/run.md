@@ -1,12 +1,13 @@
 # sour: run
 
-`sour run --policy <file>` clones the golden image, starts the VM behind the proxy, and **blocks
+`sour run [config]` clones the golden image, starts the VM behind the proxy, and **blocks
 until the VM shuts down**, something fails, or `sour` is signalled. Then it deletes the VM. The VM is
 not created until the proxy has loaded the policy.
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--policy <file>` | required | The network policy (`sour info policy`). |
+| `config` | `./sour.toml` | The config whose `policy` section to use (`sour info config`). An error if no path is given and there is no `sour.toml` in the working directory. |
+| `--policy <file>` | none | A network policy file on its own, in place of a config (`sour info policy`). |
 | `--image <name>` | `sour-golden-base` | The golden image to clone. |
 | `--volume <name[:ro]>` | none | Attach a volume at `/Volumes/<name>`; repeat for more (`sour info volume`). |
 | `--headless` | off | Run without a window. |
@@ -14,7 +15,7 @@ not created until the proxy has loaded the policy.
 | `--remove-leftovers` | off | First delete VMs that crashed runs left behind. Without it they are only listed. |
 | `--save` | off | Replace the image the run started from with this VM (below). |
 | `--save-as <name>` | none | Write this VM to a new image (below). |
-| `--offline` | off | Use the cached copy of a repository the policy extends (`sour info policy`). |
+| `--offline` | off | Use the cached copy of a repository the config or policy extends (`sour info config`, `sour info policy`). |
 
 ## For a person
 

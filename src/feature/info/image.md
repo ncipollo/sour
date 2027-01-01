@@ -19,8 +19,13 @@ sour image build --os tahoe </dev/null       # sour-golden-tahoe-base, macOS 26
 | `--os <version>` | `golden-gate` | macOS version of the upstream image. |
 | `--name <name>` | `sour-golden-<flavor>` | Name of the local image. For another version, `sour-golden-<os>-<flavor>`. |
 | `--yes` | off | Replace an existing image without asking. |
-| `--file <file>` | none | Build from an image definition (below). Not with `--flavor`, `--os` or `--name`. |
-| `--offline` | off | With `--file`: use the cached copy of a repository the definition extends. |
+| `config` | `./sour.toml`, see below | The config whose `image` section describes the image (`sour info config`). Not with `--flavor`, `--os`, `--name` or `--file`. |
+| `--file <file>` | none | Build from an image definition file on its own (below). Not with `--flavor`, `--os` or `--name`. |
+| `--offline` | off | Use the cached copy of a repository the config or definition extends. |
+
+With no path, `./sour.toml` is used only if it has an `image` section and none of `--flavor`, `--os`,
+`--name` or `--file` is given. Otherwise the default image is built. A config that is named must have
+an `image` section.
 
 | `--os` | macOS | Download: `base` / `xcode` | Free space needed: `base` / `xcode` | Tested |
 |---|---|---|---|---|
@@ -45,7 +50,8 @@ image other than `sour-golden-base`, pass `--image <name>` to `sour doctor` and 
 
 ## Installing programs: an image definition
 
-`sour image build --file image.toml </dev/null` builds the image and then installs into it.
+`sour image build --file image.toml </dev/null` builds the image and then installs into it. The same
+keys can go in the `image` section of a `sour.toml` (`sour info config`).
 
 ```toml
 version = 1

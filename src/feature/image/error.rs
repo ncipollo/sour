@@ -4,6 +4,7 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitStatus;
 
+use crate::feature::config::ConfigError;
 use crate::feature::doctor::PreflightError;
 use crate::feature::network::NetworkError;
 use crate::feature::policy::PolicyError;
@@ -37,6 +38,8 @@ pub enum ImageError {
     Rules(PolicyError),
     /// The repository it extends cannot be used.
     Repo(RepoError),
+    /// The config it is in cannot be used.
+    Config(ConfigError),
     /// Something it installs failed.
     Step {
         label: String,
@@ -60,6 +63,7 @@ impl fmt::Display for ImageError {
             Self::Definition(reason) => write!(f, "invalid image definition: {reason}"),
             Self::Rules(error) => write!(f, "invalid image definition: {error}"),
             Self::Repo(error) => write!(f, "{error}"),
+            Self::Config(error) => error.fmt(f),
             Self::Step { label, reason } => write!(f, "{label} failed: {reason}"),
         }
     }
@@ -106,5 +110,11 @@ impl From<RepoError> for ImageError {
 impl From<PolicyError> for ImageError {
     fn from(error: PolicyError) -> Self {
         Self::Rules(error)
+    }
+}
+
+impl From<ConfigError> for ImageError {
+    fn from(error: ConfigError) -> Self {
+        Self::Config(error)
     }
 }

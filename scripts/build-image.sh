@@ -18,6 +18,7 @@ flavor=base
 os=$DEFAULT_OS
 name=
 definition=
+definition_option=--file
 base_commit=
 assume_yes=0
 building=
@@ -26,7 +27,7 @@ boot_pid=
 usage() {
     cat <<USAGE
 Usage: build-image.sh [--flavor base|xcode] [--os VERSION] [--name NAME] [--yes]
-                      [--definition FILE [--base-commit SHA]]
+                      [--definition FILE | --config FILE] [--base-commit SHA]
 
   --flavor  Upstream image to start from (default: base)
   --os      macOS version: sonoma, sequoia, tahoe or golden-gate (default: golden-gate)
@@ -35,8 +36,9 @@ Usage: build-image.sh [--flavor base|xcode] [--os VERSION] [--name NAME] [--yes]
   --yes     Replace an existing image without asking
   --definition
             Image definition whose packages and scripts to install
+  --config  Config whose image section to install, in place of --definition
   --base-commit
-            Commit of the repository the definition extends
+            Commit of the repository the definition or config extends
 USAGE
 }
 
@@ -72,6 +74,12 @@ parse_arguments() {
         --definition)
             [ $# -ge 2 ] || usage_error "--definition needs a value"
             definition=$2
+            shift 2
+            ;;
+        --config)
+            [ $# -ge 2 ] || usage_error "--config needs a value"
+            definition=$2
+            definition_option=--config
             shift 2
             ;;
         --base-commit)
@@ -258,7 +266,7 @@ provision() {
 # Boots the VM a second time, behind the proxy, for what the definition installs.
 apply_definition() {
     [ -n "$definition" ] || return 0
-    "$SOUR" image install "$building" --file "$definition" --image "$name" \
+    "$SOUR" image install "$building" "$definition_option" "$definition" --image "$name" \
         ${base_commit:+--base-commit "$base_commit"} ||
         die "the image definition could not be applied"
 }

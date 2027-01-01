@@ -3,6 +3,7 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
+use crate::feature::config::FILE_NAME;
 use crate::feature::repo::RepoError;
 
 /// Why a config file could not be used.
@@ -11,6 +12,13 @@ pub enum ConfigError {
     Read {
         path: PathBuf,
         source: io::Error,
+    },
+    /// No path was given, and the working directory has no `sour.toml`.
+    NotFound,
+    /// The config has nothing for the command.
+    NoSection {
+        path: PathBuf,
+        name: &'static str,
     },
     /// A repository needs somewhere to be cached.
     NoHome,
@@ -23,6 +31,13 @@ impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Read { path, source } => write!(f, "cannot read config {path:?}: {source}"),
+            Self::NotFound => write!(
+                f,
+                "no {FILE_NAME} in the working directory; give the path of a config"
+            ),
+            Self::NoSection { path, name } => {
+                write!(f, "the config {path:?} has no `{name}` section to use")
+            }
             Self::NoHome => write!(f, "no home directory; set HOME"),
             Self::Repo(error) => error.fmt(f),
             Self::Invalid(reason) => write!(f, "invalid config: {reason}"),

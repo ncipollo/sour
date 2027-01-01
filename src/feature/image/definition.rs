@@ -7,6 +7,7 @@ mod tests;
 use std::fs;
 use std::path::Path;
 
+use crate::feature::config::Config;
 use crate::feature::image::{Flavor, ImageError, Os};
 use crate::feature::policy::{self, CompiledPolicy, Policy};
 use crate::feature::repo::{Checkout, GitRunner, Reference, Refresh, Repos};
@@ -38,6 +39,7 @@ pub struct Step {
 }
 
 /// How to get at the repository a definition extends.
+#[derive(Clone, Copy)]
 pub struct Shared<'a> {
     /// Where repositories are cached.
     pub data_dir: Option<&'a Path>,
@@ -87,6 +89,17 @@ impl Local {
 impl Definition {
     pub fn load(path: &Path, shared: &Shared) -> Result<Self, ImageError> {
         Self::finish(Local::from_file(path)?, shared)
+    }
+
+    /// The image a config describes. Its repository is checked out once, for everything that
+    /// extends it. `None` if the config has no `image` section and the repository no definition.
+    pub fn load_config(path: &Path, shared: &Shared) -> Result<Option<Self>, ImageError> {
+        let config = Config::load(path)?;
+        let base = config.checkout(shared.data_dir, shared.refresh, shared.commit)?;
+        config.image(&Shared {
+            base: base.as_ref(),
+            ..*shared
+        })
     }
 
     /// The definition that a section of a config holds: the file it names, if any, with what is

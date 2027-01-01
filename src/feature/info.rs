@@ -24,6 +24,11 @@ pub const TOPICS: &[Topic] = &[
         page: include_str!("info/setup.md"),
     },
     Topic {
+        name: "config",
+        summary: "sour.toml: one file for the image and the policy, and extends",
+        page: include_str!("info/config.md"),
+    },
+    Topic {
         name: "image",
         summary: "sour image build: the golden VM image",
         page: include_str!("info/image.md"),

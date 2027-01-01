@@ -21,6 +21,7 @@ use std::path::PathBuf;
 use tokio::runtime::Runtime;
 
 use crate::feature::command::{CommandRunner, DetachedRunner};
+use crate::feature::config::Input;
 use crate::feature::data_dir::data_dir;
 use crate::feature::doctor::Platform;
 use crate::feature::machine::{Machine, SystemMachine};
@@ -38,7 +39,8 @@ use signals::Signals;
 /// What the user asked for.
 #[derive(Debug, Clone)]
 pub struct RunRequest {
-    pub policy: PathBuf,
+    /// The policy file, or the config whose `policy` section to use.
+    pub policy: Input,
     /// Whether to fetch the repository the policy extends.
     pub refresh: Refresh,
     /// The golden image to clone.

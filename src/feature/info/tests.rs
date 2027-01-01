@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use super::*;
+use crate::feature::config::Config;
 use crate::feature::image::definition;
 use crate::feature::policy;
 
@@ -10,6 +11,26 @@ fn toml_blocks(page: &str) -> Vec<String> {
         .skip(1)
         .map(|rest| rest.split("```").next().unwrap_or_default().to_owned())
         .collect()
+}
+
+/// Whether a block is a `sour.toml`, which has sections for the policy and the image.
+fn is_config(block: &str) -> bool {
+    let table: toml::Table = toml::from_str(block).unwrap_or_default();
+    table.contains_key("policy") || table.contains_key("image")
+}
+
+/// A config that parses, and whose inline policy compiles.
+fn check_config(topic: &str, block: &str) {
+    let config = Config::parse(block, std::path::Path::new("sour.toml"));
+    let config = config.unwrap_or_else(|error| panic!("{topic}: {error}\n{block}"));
+    let inline = config
+        .policy_section()
+        .filter(|section| section.file().is_none());
+    if let Some(section) = inline {
+        let path = std::path::Path::new("sour.toml");
+        let compiled = policy::from_table(section.inline(), path).and_then(|p| policy::compile(&p));
+        assert!(compiled.is_ok(), "{topic}: {:?}\n{block}", compiled.err());
+    }
 }
 
 #[test]
@@ -45,6 +66,10 @@ fn directory_lists_every_topic() {
 fn example_policies_compile() {
     for t in TOPICS {
         for block in toml_blocks(t.page) {
+            if is_config(&block) {
+                check_config(t.name, &block);
+                continue;
+            }
             // An image definition has rules of its own, but is not a policy.
             if block.contains("packages = ") {
                 let parsed = definition::parse(&block, &|_| Ok(String::new()));

@@ -36,7 +36,7 @@ impl Fixture {
             machine: TestMachine::new(&journal, fail),
             signal: watch::Sender::new(false),
             request: RunRequest {
-                policy,
+                policy: Input::File(policy),
                 refresh: Refresh::Fetch,
                 image: "gold".to_owned(),
                 volumes: Vec::new(),
@@ -182,7 +182,7 @@ async fn failures_are_noticed_while_waiting_for_the_guest() {
 async fn says_when_the_policy_allows_every_host() {
     let fixture = Fixture::new(Fail::Nothing);
     let policy = "version = 1\n[[allow]]\nhost = '*'\n";
-    fs::write(&fixture.request.policy, policy).unwrap();
+    fs::write(fixture.request.policy.path(), policy).unwrap();
     fixture
         .run_until_booted(|| fixture.machine.shut_down())
         .await
@@ -193,7 +193,7 @@ async fn says_when_the_policy_allows_every_host() {
 
 fn env_policy(fixture: &Fixture) {
     let policy = "version = 1\n[env]\nTOKEN = 'placeholder'\n";
-    fs::write(&fixture.request.policy, policy).unwrap();
+    fs::write(fixture.request.policy.path(), policy).unwrap();
 }
 
 #[tokio::test]
@@ -319,7 +319,7 @@ async fn each_failure_tears_down_what_exists() {
 #[tokio::test]
 async fn a_bad_policy_creates_nothing() {
     let fixture = Fixture::new(Fail::Nothing);
-    fs::write(&fixture.request.policy, "nope").unwrap();
+    fs::write(fixture.request.policy.path(), "nope").unwrap();
     assert!(matches!(fixture.run().await, Err(RunError::Policy(_))));
     assert!(!fixture.journal.contains("proxy ready"));
     assert!(!fixture.journal.contains("tart clone"));
@@ -330,7 +330,7 @@ const INJECT: &str = "version = 1\n[[allow]]\nhost = 'a.com'\n\
 
 fn inject_policy(fixture: &Fixture, value: &str) {
     let policy = format!("{INJECT}value = '{value}'\n");
-    fs::write(&fixture.request.policy, policy).unwrap();
+    fs::write(fixture.request.policy.path(), policy).unwrap();
 }
 
 #[tokio::test]

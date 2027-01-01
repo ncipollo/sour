@@ -385,3 +385,31 @@ fn a_checkout_needs_somewhere_to_cache_the_repository() {
     let error = config.checkout(None, Refresh::Fetch, None).unwrap_err();
     assert!(error.to_string().contains("HOME"), "{error}");
 }
+
+#[test]
+fn a_file_or_a_named_config_is_used_as_given() {
+    let path = |name: &str| Some(PathBuf::from(name));
+    assert_eq!(
+        Input::choose(path("p.toml"), None).unwrap(),
+        Input::File("p.toml".into())
+    );
+    assert_eq!(
+        Input::choose(None, path("c.toml")).unwrap(),
+        Input::Config("c.toml".into())
+    );
+    assert_eq!(
+        Config::locate(path("c.toml")).unwrap(),
+        PathBuf::from("c.toml")
+    );
+}
+
+#[test]
+fn a_config_is_looked_for_in_the_working_directory_only_when_none_is_named() {
+    // The tests run in the crate's folder, which has no `sour.toml`.
+    assert!(Config::default_path().is_none());
+    let error = Input::choose(None, None).unwrap_err().to_string();
+    assert!(
+        error.contains("no sour.toml in the working directory"),
+        "{error}"
+    );
+}

@@ -22,7 +22,9 @@ policy = "policy.toml"   # optional
 image = "image.toml"     # optional
 ```
 
-Both paths are relative to the root and lead to files in the usual formats.
+Both paths are relative to the root and lead to files in the usual formats. A
+[config](config.md) with a top-level `extends` uses both of them, from one checkout of the
+repository.
 
 ## Cache and refresh
 

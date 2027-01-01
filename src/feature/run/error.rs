@@ -2,6 +2,7 @@ use std::error::Error;
 use std::fmt;
 use std::io;
 
+use crate::feature::config::ConfigError;
 use crate::feature::doctor::PreflightError;
 use crate::feature::network::NetworkError;
 use crate::feature::policy::PolicyError;
@@ -18,6 +19,7 @@ pub enum RunError {
     Preflight(PreflightError),
     NoHome,
     Policy(PolicyError),
+    Config(ConfigError),
     Secret(SecretError),
     Name(InvalidVmName),
     Proxy(ProxyError),
@@ -60,6 +62,7 @@ impl RunError {
         match self {
             Self::Preflight(error) => Some(error),
             Self::Policy(error) => Some(error),
+            Self::Config(error) => Some(error),
             Self::Secret(error) => Some(error),
             Self::Name(error) => Some(error),
             Self::Proxy(error) => Some(error),

@@ -87,11 +87,15 @@ Check a policy with `sour policy check policy.toml`. The full format is in
 ## Running
 
 ```sh
-sour run --policy policy.toml
+sour run                      # the policy in ./sour.toml
+sour run --policy policy.toml # or a policy file on its own
 ```
 
 Use the VM, then shut it down from inside or press Ctrl-C. The VM is deleted unless you pass
 `--save` or `--save-as <name>`.
+
+With no path, `sour run` reads the policy from `sour.toml` in the working directory. That file can
+also hold the image, and extend a shared repository for both: see [docs/config.md](docs/config.md).
 
 Run `sour logs summary --outcome denied` to see what was blocked. See `sour help`,
 `sour run --help` or the [reference](docs/usage.md) for everything else.

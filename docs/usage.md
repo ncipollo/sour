@@ -39,14 +39,15 @@ checksum matches.
 Prints that documentation; without a topic it lists them. `sour instructions` is the same command.
 An unknown topic exits with status 2.
 
-## `sour run --policy <file>`
+## `sour run [config]`
 
 Runs a throwaway VM until it shuts down, something fails, or you interrupt it. It is deleted
 afterwards unless you [save it](#saving-a-vm).
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--policy <file>` | required | The [network policy](policy.md). |
+| `config` | `./sour.toml` | The [config](config.md) whose `policy` section to use. Fails if no path is given and the working directory has no `sour.toml`. |
+| `--policy <file>` | none | A [network policy](policy.md) file on its own, in place of a config. |
 | `--image <name>` | `sour-golden-base` | The golden image to clone. |
 | `--volume <name[:ro]>` | none | Attach a [volume](#sour-volume) at `/Volumes/<name>`, read-only with `:ro`. Repeat for more. |
 | `--headless` | off | Run without a window. Use `tart exec <vm> ...` to work in it. |
@@ -140,8 +141,13 @@ license does not allow redistributing it.
 | `--os <version>` | `golden-gate` | [macOS version](image.md#macos-versions): `sonoma`, `sequoia`, `tahoe` or `golden-gate`. Only `golden-gate` is tested. |
 | `--name <name>` | `sour-golden-<flavor>` | Name of the local image. For another version, `sour-golden-<os>-<flavor>`. |
 | `--yes` | off | Replace an existing image without asking. |
-| `--file <file>` | none | Build from an [image definition](#image-definitions). Not with `--flavor`, `--os` or `--name`. |
-| `--offline` | off | With `--file`: use the cached copy of a repository the definition extends. |
+| `config` | `./sour.toml`, see below | The [config](config.md) whose `image` section describes the image. Not with `--flavor`, `--os`, `--name` or `--file`. |
+| `--file <file>` | none | Build from an [image definition](#image-definitions) file on its own. Not with `--flavor`, `--os` or `--name`. |
+| `--offline` | off | Use the cached copy of a repository the config or definition extends. |
+
+Without a path, `./sour.toml` is used when it has an `image` section and none of `--flavor`, `--os`,
+`--name` or `--file` is given. Otherwise the default image is built. A config that is named has to
+have an `image` section.
 
 Exit status is 0 on success, 1 on failure and 2 for bad arguments.
 
@@ -171,6 +177,9 @@ host = "pkg-containers.githubusercontent.com"
 sour image build --file image.toml
 sour run --image sour-golden-dev --policy policy.toml
 ```
+
+To keep the definition and the policy together, put both in a [`sour.toml`](config.md) and run
+`sour image build` and `sour run` with no path.
 
 The image is provisioned offline as usual, then booted again behind the proxy, where `brew install`
 and each script run as `admin`. Only what the file's `allow` and `deny` rules permit can be reached,

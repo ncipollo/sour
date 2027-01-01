@@ -27,6 +27,33 @@ pub use section::Section;
 
 const VERSION: i64 = 1;
 
+/// What a command looks for in the working directory when it is given no path.
+pub const FILE_NAME: &str = "sour.toml";
+
+/// What a command reads: a file in its own format, or a config with a section for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Input {
+    File(PathBuf),
+    Config(PathBuf),
+}
+
+impl Input {
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::File(path) | Self::Config(path) => path,
+        }
+    }
+
+    /// The file the user named, else the config they named, else `sour.toml` in the working
+    /// directory.
+    pub fn choose(file: Option<PathBuf>, config: Option<PathBuf>) -> Result<Self, ConfigError> {
+        match file {
+            Some(file) => Ok(Self::File(file)),
+            None => Config::locate(config).map(Self::Config),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Raw {
@@ -51,6 +78,20 @@ pub struct Config {
 }
 
 impl Config {
+    /// `path`, or else `sour.toml` in the working directory, which has to be there.
+    pub fn locate(path: Option<PathBuf>) -> Result<PathBuf, ConfigError> {
+        match path {
+            Some(path) => Ok(path),
+            None => Self::default_path().ok_or(ConfigError::NotFound),
+        }
+    }
+
+    /// `sour.toml` in the working directory, if it is there.
+    pub fn default_path() -> Option<PathBuf> {
+        let path = PathBuf::from(FILE_NAME);
+        path.is_file().then_some(path)
+    }
+
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
         let text = fs::read_to_string(path).map_err(|source| ConfigError::Read {
             path: path.to_owned(),
@@ -163,7 +204,8 @@ impl Config {
             base,
             data_dir: shared.data_dir,
             refresh: shared.refresh,
-            commit: shared.commit,
+            // A pinned commit belongs to the repository that `extends` names.
+            commit: shared.commit.filter(|_| self.extends.is_none()),
         };
         let none = (None, Table::new());
         let (file, inline) = match &self.image {

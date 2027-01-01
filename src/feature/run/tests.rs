@@ -41,6 +41,7 @@ impl Fixture {
                 image: "gold".to_owned(),
                 volumes: Vec::new(),
                 headless: true,
+                clipboard: false,
                 keep_vm: false,
                 remove_leftovers: false,
                 save: None,

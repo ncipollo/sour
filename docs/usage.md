@@ -51,6 +51,7 @@ afterwards unless you [save it](#saving-a-vm).
 | `--image <name>` | `sour-golden-base` | The golden image to clone. |
 | `--volume <name[:ro]>` | none | Attach a [volume](#sour-volume) at `/Volumes/<name>`, read-only with `:ro`. Repeat for more. |
 | `--headless` | off | Run without a window. Use `tart exec <vm> ...` to work in it. |
+| `--clipboard` | off | Share the clipboard between the Mac and the VM, both ways. Needs a window, so it conflicts with `--headless`. Weakens isolation: see [what it protects against](#how-it-works-and-what-it-protects-against). |
 | `--keep-vm` | off | Stop the VM but do not delete it, for debugging. |
 | `--remove-leftovers` | off | First delete VMs that crashed runs left behind. Without it they are only listed. |
 | `--save` | off | [Save the VM](#saving-a-vm) over the image the run started from. |
@@ -285,7 +286,10 @@ Changing the guest's proxy settings removes its access rather than widening it.
 - The proxy lets through HTTP and HTTPS to destinations in the policy, and refuses names that lead
   to loopback, link-local or private addresses unless the address is listed too.
 - Without a healthy proxy the guest has no network, and the VM is stopped.
-- No host directories, clipboard or audio are shared with the VM.
+- No host directories or audio are shared with the VM. The clipboard is not shared either, unless
+  you pass `--clipboard` to `sour run`: then the VM can read whatever you copy (passwords, tokens)
+  and send it to any allowed destination, and can put text on your clipboard that you may later
+  paste into a terminal. It is a per-run flag; a config cannot turn it on.
 
 ## Known limits
 

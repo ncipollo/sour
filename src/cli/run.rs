@@ -28,6 +28,9 @@ pub struct RunArgs {
     /// Run the VM without a window.
     #[arg(long)]
     headless: bool,
+    /// Share the clipboard between the Mac and the VM. Lets the VM read what you copy.
+    #[arg(long, conflicts_with = "headless")]
+    clipboard: bool,
     /// Do not delete the VM afterwards, for debugging.
     #[arg(long)]
     keep_vm: bool,
@@ -60,6 +63,7 @@ fn request(args: RunArgs, policy: Input) -> RunRequest {
         image: args.image,
         volumes: args.volumes,
         headless: args.headless,
+        clipboard: args.clipboard,
         keep_vm: args.keep_vm,
         remove_leftovers: args.remove_leftovers,
         save: args.save_as.map(SaveRequest::New).or(save),

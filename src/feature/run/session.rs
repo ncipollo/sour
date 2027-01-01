@@ -113,6 +113,10 @@ impl<'a, H: ProxyHandle, N: Network, V: Vm> Session<'a, H, N, V> {
         self.network = Some(network);
         let mut options = RunOptions::new(self.plan.vm.name().clone(), link);
         options.display = self.plan.display;
+        options.clipboard = self.plan.clipboard;
+        if self.plan.clipboard {
+            eprintln!("sour: the clipboard is shared: the VM can read what you copy");
+        }
         let disks = self.plan.disks.iter().map(Disk::try_clone);
         options.disks = disks.collect::<io::Result<_>>().map_err(RunError::Start)?;
         options.output = Some(File::create(self.tart_log()).map_err(RunError::Start)?);

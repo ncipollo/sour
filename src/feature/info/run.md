@@ -11,6 +11,7 @@ not created until the proxy has loaded the policy.
 | `--image <name>` | `sour-golden-base` | The golden image to clone. |
 | `--volume <name[:ro]>` | none | Attach a volume at `/Volumes/<name>`; repeat for more (`sour info volume`). |
 | `--headless` | off | Run without a window. |
+| `--clipboard` | off | Share the clipboard between the Mac and the VM, both ways. Needs a window, so it conflicts with `--headless`. |
 | `--keep-vm` | off | Stop the VM but do not delete it, for debugging. |
 | `--remove-leftovers` | off | First delete VMs that crashed runs left behind. Without it they are only listed. |
 | `--save` | off | Replace the image the run started from with this VM (below). |

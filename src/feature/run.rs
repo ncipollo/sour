@@ -47,6 +47,8 @@ pub struct RunRequest {
     pub image: String,
     pub volumes: Vec<VolumeMount>,
     pub headless: bool,
+    /// Share the clipboard between the host and the VM.
+    pub clipboard: bool,
     pub keep_vm: bool,
     /// Delete VMs that crashed runs left behind, rather than only listing them.
     pub remove_leftovers: bool,

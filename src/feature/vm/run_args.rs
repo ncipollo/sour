@@ -47,12 +47,15 @@ impl Disk {
 /// How to start one VM. There is no way to build this without a network socket, because
 /// `tart run` without a `--net-*` flag gives the VM unrestricted NAT.
 ///
-/// Clipboard, audio and host directory sharing are always off.
+/// Audio and host directory sharing are always off, and so is the clipboard unless `clipboard`
+/// is set.
 #[derive(Debug)]
 pub struct RunOptions {
     name: VmName,
     network: UnixDatagram,
     pub display: Display,
+    /// Shares the clipboard between the host and the guest.
+    pub clipboard: bool,
     pub disks: Vec<Disk>,
     /// Where `tart`'s output goes. Without it, the output is inherited.
     pub output: Option<File>,
@@ -65,6 +68,7 @@ impl RunOptions {
             name,
             network,
             display: Display::default(),
+            clipboard: false,
             disks: Vec::new(),
             output: None,
         }
@@ -75,9 +79,11 @@ impl RunOptions {
         let mut args = vec![
             "run".to_owned(),
             format!("--net-fd={NETWORK_FD}"),
-            "--no-clipboard".to_owned(),
             "--no-audio".to_owned(),
         ];
+        if !self.clipboard {
+            args.push("--no-clipboard".to_owned());
+        }
         if self.display == Display::Headless {
             args.push("--no-graphics".to_owned());
         }
@@ -165,8 +171,15 @@ mod tests {
         let (options, _host) = options();
         assert_eq!(
             options.args(),
-            ["run", "--net-fd=3", "--no-clipboard", "--no-audio", "vm"]
+            ["run", "--net-fd=3", "--no-audio", "--no-clipboard", "vm"]
         );
+    }
+
+    #[test]
+    fn sharing_the_clipboard_drops_the_flag() {
+        let (mut options, _host) = options();
+        options.clipboard = true;
+        assert_eq!(options.args(), ["run", "--net-fd=3", "--no-audio", "vm"]);
     }
 
     #[test]
@@ -178,8 +191,8 @@ mod tests {
             [
                 "run",
                 "--net-fd=3",
-                "--no-clipboard",
                 "--no-audio",
+                "--no-clipboard",
                 "--no-graphics",
                 "vm"
             ]

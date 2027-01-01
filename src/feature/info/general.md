@@ -45,5 +45,8 @@ and write rules for it: `sour info discover`.
 
 - Only HTTP and HTTPS work: no SSH (including git over SSH), raw TCP, UDP or DNS.
 - Apps that pin certificates or ignore the system proxy do not work, including some Apple services.
-- No host directories, clipboard or audio are shared with the VM.
+- No host directories or audio are shared with the VM. The clipboard is not shared either, unless
+  you pass `--clipboard` to `sour run`: then the VM can read whatever you copy (passwords, tokens)
+  and send it to any allowed destination, and can put text on your clipboard that you may later
+  paste into a terminal. It is a per-run flag; a config cannot turn it on.
 - Apple allows at most two running macOS VMs per Mac.

@@ -36,6 +36,7 @@ pub(super) struct Plan {
     pub disks: Vec<Disk>,
     pub vm: ThrowawayName,
     pub display: Display,
+    pub clipboard: bool,
     pub keep_vm: bool,
     pub save: Option<Save>,
     pub data_dir: PathBuf,
@@ -106,6 +107,7 @@ impl Plan {
             } else {
                 Display::Window
             },
+            clipboard: request.clipboard,
             keep_vm: request.keep_vm,
             vm,
             volumes: request.volumes.clone(),

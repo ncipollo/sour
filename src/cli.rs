@@ -2,6 +2,7 @@
 //! No domain logic lives here.
 
 pub mod doctor;
+pub mod exec;
 pub mod image;
 pub mod info;
 pub mod logs;

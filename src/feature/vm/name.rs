@@ -2,6 +2,7 @@ use std::error::Error;
 use std::fmt;
 use std::hash::{BuildHasher, RandomState};
 use std::process;
+use std::str::FromStr;
 
 /// Every VM that `sour` may delete on its own starts with this.
 pub const THROWAWAY_PREFIX: &str = "sour-run-";
@@ -22,6 +23,14 @@ impl VmName {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl FromStr for VmName {
+    type Err = InvalidVmName;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        Self::new(name)
     }
 }
 

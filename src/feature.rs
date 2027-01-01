@@ -4,6 +4,7 @@ pub mod command;
 pub mod config;
 pub mod data_dir;
 pub mod doctor;
+pub mod exec;
 pub mod image;
 pub mod info;
 pub mod interrupt;

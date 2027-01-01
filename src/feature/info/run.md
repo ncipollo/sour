@@ -51,13 +51,20 @@ save `$pid` and `$vm` and set them again in later commands.
 
 ### Run commands in the VM
 
-`tart exec` does not start a shell, so wrap commands in one to get the proxy variables:
+Use `sour exec`, not `tart` directly: it uses the saved storage location, so plain `tart` is not
+needed with `TART_HOME`. Without a VM name it picks the only running `sour run` VM, and fails
+listing them if there are none or several. Give the name first to choose one: `sour exec "$vm" -- ...`.
+Standard input, output, error and the exit status pass through. `-i` (`--interactive`) keeps standard
+input open and `-t` (`--tty`) gives the command a terminal.
+
+It does not start a shell, so wrap commands in one to get the proxy variables:
 
 ```sh
-tart exec "$vm" zsh -c 'curl -sS https://github.com'
-tart exec -i "$vm" zsh -s < script.sh                      # run a script from the host
-tart exec -i "$vm" zsh -c 'cat > /tmp/in.txt' < in.txt     # copy a file in
-tart exec "$vm" cat /tmp/out.txt > out.txt                 # copy a file out
+sour exec -- zsh -c 'curl -sS https://github.com'
+sour exec -i -- zsh -s < script.sh                      # run a script from the host
+sour exec -i -- zsh -c 'cat > /tmp/in.txt' < in.txt     # copy a file in
+sour exec -- cat /tmp/out.txt > out.txt                 # copy a file out
+pbpaste | sour exec -i -- pbcopy                        # text to the VM's clipboard
 ```
 
 The user is `admin`, and `sudo -n` works without a password. No host directory is shared with the
@@ -67,7 +74,7 @@ VM. A request to a destination that is not in the policy gets status 403; for HT
 ### Stop the VM
 
 ```sh
-tart exec "$vm" sudo -n /sbin/shutdown -h now
+sour exec "$vm" -- sudo -n /sbin/shutdown -h now
 wait "$pid"   # 0: the VM shut down cleanly
 ```
 
@@ -88,7 +95,7 @@ that image, whatever its policy.
 sour run --policy policy.toml --headless --save-as sour-dev 2>sour.err &
 ```
 
-Only a shutdown from inside the guest saves: `tart exec "$vm" sudo -n /sbin/shutdown -h now`. Then
+Only a shutdown from inside the guest saves: `sour exec "$vm" -- sudo -n /sbin/shutdown -h now`. Then
 `sour: saved the VM to the image <name>` is printed. Ctrl-C, a signal, `tart stop`, closing the
 window or a failure leave the images unchanged and `sour` exits 1.
 

@@ -106,6 +106,7 @@ impl BuildOptions {
             data_dir,
             refresh: Refresh::offline(self.offline),
             commit: None,
+            base: None,
         };
         let definition = Definition::load(path, &shared)?;
         let resolved = Self {

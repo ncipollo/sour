@@ -9,6 +9,7 @@ fn load(path: &Path, data_dir: &Path) -> Result<Definition, ImageError> {
         data_dir: Some(data_dir),
         refresh: Refresh::Fetch,
         commit: None,
+        base: None,
     };
     Definition::load(path, &shared)
 }
@@ -165,6 +166,7 @@ fn a_pinned_commit_is_read_again_after_the_repository_moves_on() {
         data_dir: Some(&data),
         refresh: Refresh::Offline,
         commit: Some(first.commit()),
+        base: None,
     };
     let again = Definition::load(&file, &shared).unwrap();
     assert_eq!(again.steps.last().unwrap().script, "echo base");

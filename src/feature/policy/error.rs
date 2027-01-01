@@ -25,6 +25,8 @@ pub enum PolicyError {
         message: String,
     },
     MissingVersion,
+    /// The policy written inside another file is wrong.
+    Inline(String),
     UnsupportedVersion(String),
     InvalidTarget(String),
     NestedInclude,
@@ -53,6 +55,7 @@ impl fmt::Display for PolicyError {
             Self::Read { path, source } => write!(f, "cannot read policy {path:?}: {source}"),
             Self::Syntax { line, message } => write!(f, "invalid policy, line {line}: {message}"),
             Self::MissingVersion => write!(f, "policy is missing `version`"),
+            Self::Inline(message) => write!(f, "invalid policy: {message}"),
             Self::UnsupportedVersion(found) => {
                 write!(f, "unsupported policy version {found}; this build reads 1")
             }

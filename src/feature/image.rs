@@ -23,10 +23,9 @@ use crate::feature::repo::Refresh;
 
 pub use boot::boot;
 pub use ca::ensure_ca;
+pub use definition::{Definition, Shared};
 pub use error::ImageError;
 pub use install::install;
-
-use definition::{Definition, Shared};
 
 const SCRIPT: &str = include_str!("../../scripts/build-image.sh");
 

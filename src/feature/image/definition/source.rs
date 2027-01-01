@@ -47,6 +47,17 @@ impl Source {
         Ok(source)
     }
 
+    /// The definition that `table` holds: the keys of a definition file, without `version`.
+    pub(super) fn from_table(table: &toml::Table) -> Result<Self, ImageError> {
+        let mut table = table.clone();
+        table.insert("version".to_owned(), toml::Value::Integer(VERSION));
+        toml::Value::Table(table)
+            .try_into()
+            .map_err(|error: toml::de::Error| {
+                ImageError::Definition(error.message().replace('\n', " "))
+            })
+    }
+
     /// A step for each script, with `origin` added to its label.
     pub(super) fn read_scripts(
         &self,

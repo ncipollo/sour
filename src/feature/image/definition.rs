@@ -46,18 +46,73 @@ pub struct Shared<'a> {
     pub commit: Option<&'a str>,
 }
 
+/// What a definition says itself, as opposed to what it gets from a repository it extends.
+struct Local {
+    source: Source,
+    /// Its scripts, read.
+    steps: Vec<Step>,
+}
+
+impl Local {
+    fn from_file(path: &Path) -> Result<Self, ImageError> {
+        let source = Source::parse(&read(path)?)?;
+        let folder = path.parent().unwrap_or(Path::new(""));
+        let steps = source.read_scripts(&|script| read(&folder.join(script)), "")?;
+        Ok(Self { source, steps })
+    }
+
+    /// A definition written inside another file, whose folder its scripts are relative to.
+    fn from_table(table: &toml::Table, folder: &Path) -> Result<Self, ImageError> {
+        let source = Source::from_table(table)?;
+        let steps = source.read_scripts(&|script| read(&folder.join(script)), "")?;
+        Ok(Self { source, steps })
+    }
+
+    /// This over `file`: the same rules as for a definition over the one it extends, and the
+    /// scripts of the file run first. Only one `extends` is kept, this one's if it has any.
+    fn over(mut self, mut file: Self) -> Self {
+        let extends = self.source.extends.take().or(file.source.extends.take());
+        let mut source = self.source.on_top_of(file.source);
+        source.extends = extends;
+        file.steps.extend(self.steps);
+        Self {
+            source,
+            steps: file.steps,
+        }
+    }
+}
+
 impl Definition {
     pub fn load(path: &Path, shared: &Shared) -> Result<Self, ImageError> {
-        let mut local = Source::parse(&read(path)?)?;
-        let folder = path.parent().unwrap_or(Path::new(""));
-        let steps = local.read_scripts(&|script| read(&folder.join(script)), "")?;
-        let Some(reference) = local.extends.take() else {
-            return assemble(local, steps, None);
+        Self::finish(Local::from_file(path)?, shared)
+    }
+
+    /// The definition that a section of a config holds: the file it names, if any, with what is
+    /// written in the section itself on top. Scripts are relative to `folder`, the config's, and
+    /// those of the file to the file's own folder.
+    pub fn load_section(
+        folder: &Path,
+        file: Option<&Path>,
+        inline: &toml::Table,
+        shared: &Shared,
+    ) -> Result<Self, ImageError> {
+        let inline = Local::from_table(inline, folder)?;
+        let local = match file {
+            Some(file) => inline.over(Local::from_file(&folder.join(file))?),
+            None => inline,
+        };
+        Self::finish(local, shared)
+    }
+
+    fn finish(local: Local, shared: &Shared) -> Result<Self, ImageError> {
+        let Local { mut source, steps } = local;
+        let Some(reference) = source.extends.take() else {
+            return assemble(source, steps, None);
         };
         let checkout = checkout(&reference, shared)?;
         let (base, mut base_steps) = load_base(&checkout)?;
         base_steps.extend(steps);
-        assemble(local.on_top_of(base), base_steps, Some(checkout))
+        assemble(source.on_top_of(base), base_steps, Some(checkout))
     }
 }
 

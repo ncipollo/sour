@@ -49,7 +49,15 @@ pub fn load_extended(
     data_dir: Option<&Path>,
     refresh: Refresh,
 ) -> Result<Loaded, PolicyError> {
-    let mut local = load(path)?;
+    extend(load(path)?, data_dir, refresh)
+}
+
+/// `local` on top of the policy it extends, if any.
+pub fn extend(
+    mut local: Policy,
+    data_dir: Option<&Path>,
+    refresh: Refresh,
+) -> Result<Loaded, PolicyError> {
     let Some(reference) = local.extends.take() else {
         return Ok(Loaded {
             policy: local,
@@ -89,7 +97,7 @@ fn load_base(checkout: &Checkout) -> Result<Policy, PolicyError> {
 }
 
 /// Puts `local` on top of `base`. Also returns the hosts whose injection had to go.
-fn overlay(mut base: Policy, mut local: Policy) -> (Policy, Vec<String>) {
+pub(super) fn overlay(mut base: Policy, mut local: Policy) -> (Policy, Vec<String>) {
     let replaced = override_rules(
         (&mut base.allow, &mut base.deny),
         (mem::take(&mut local.allow), mem::take(&mut local.deny)),

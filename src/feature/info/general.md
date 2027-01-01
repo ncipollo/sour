@@ -14,6 +14,7 @@ image, logs every request, and deletes the VM afterwards. No root or `sudo` is n
 | `sour logs runs\|summary\|search` | Query what the proxy allowed and denied | `sour info logs` |
 | `sour policy check <file>` | Validate a network policy | `sour info policy` |
 | `sour run [config]` | Run a VM behind the policy | `sour info run` |
+| `sour exec [vm] -- <command>` | Run a command in a running VM | `sour info run` |
 | `sour volume create\|list\|delete` | Manage disks that outlive runs | `sour info volume` |
 | `sour storage set\|show\|reset` | Keep images, VMs and volumes elsewhere | `sour info image` |
 | `sour info [topic]` | Print this documentation (alias `sour instructions`) | |
@@ -23,7 +24,7 @@ image, logs every request, and deletes the VM afterwards. No root or `sudo` is n
 1. Install `sour`, run `sour setup` to get Tart and mitmproxy, then `sour doctor`: `sour info setup`.
 2. Build the golden image, once: `sour info image`.
 3. Write a policy file and check it, or keep it with the image in a `sour.toml` (`sour info config`): `sour info policy`. For API keys: `sour info secrets`.
-4. Run a VM, work in it with `tart exec`, shut it down: `sour info run`.
+4. Run a VM, work in it with `sour exec`, shut it down: `sour info run`.
 5. Read what was allowed and denied: `sour info logs`. To find out what a VM needs
 and write rules for it: `sour info discover`.
 

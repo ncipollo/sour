@@ -73,7 +73,7 @@ mod tests {
     /// The topic that documents a command, by the path of its subcommand names.
     fn topic_for(path: &str) -> Option<&'static str> {
         match path {
-            "run" => Some("run"),
+            "run" | "exec" => Some("run"),
             "setup" | "doctor" => Some("setup"),
             "image build" | "storage set" | "storage show" | "storage reset" => Some("image"),
             "policy check" => Some("policy"),

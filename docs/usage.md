@@ -50,7 +50,7 @@ afterwards unless you [save it](#saving-a-vm).
 | `--policy <file>` | none | A [network policy](policy.md) file on its own, in place of a config. |
 | `--image <name>` | `sour-golden-base` | The golden image to clone. |
 | `--volume <name[:ro]>` | none | Attach a [volume](#sour-volume) at `/Volumes/<name>`, read-only with `:ro`. Repeat for more. |
-| `--headless` | off | Run without a window. Use `tart exec <vm> ...` to work in it. |
+| `--headless` | off | Run without a window. Use `sour exec` to work in it. |
 | `--clipboard` | off | Share the clipboard between the Mac and the VM, both ways. Needs a window, so it conflicts with `--headless`. Weakens isolation: see [what it protects against](#how-it-works-and-what-it-protects-against). |
 | `--keep-vm` | off | Stop the VM but do not delete it, for debugging. |
 | `--remove-leftovers` | off | First delete VMs that crashed runs left behind. Without it they are only listed. |
@@ -59,7 +59,7 @@ afterwards unless you [save it](#saving-a-vm).
 | `--offline` | off | Use the cached copy of a [shared policy](policy.md#extending-a-shared-policy). |
 
 `sour run` prints these two lines on stderr, so that scripts know which VM to use with
-`tart exec` and when:
+`sour exec` and when:
 
 ```
 sour: started VM sour-run-<pid>-<random>
@@ -90,6 +90,29 @@ exits 1. `--save-as` refuses a name that exists, and neither flag goes with `--k
 is there in every later run of that image, whatever that run's policy. Injected secrets stay on your
 Mac, and the policy's `[env]` values are held in memory rather than saved. If two runs save to the
 same image, the last one to finish wins.
+
+## `sour exec [vm] -- <command>`
+
+Runs a command in a running VM by way of `tart exec`, with the saved [storage](#sour-storage)
+location, so `TART_HOME` need not be set by hand. Standard input, output, error and the exit status
+pass through.
+
+| Flag | Meaning |
+|---|---|
+| `vm` | The VM to use. Without it, the only running `sour run` VM; with none or several, it fails and lists them. |
+| `-i`, `--interactive` | Keep standard input open, to pipe text in. |
+| `-t`, `--tty` | Give the command a terminal. |
+
+The command is not run in a shell, so the guest's proxy variables are missing unless you wrap it:
+
+```sh
+sour exec -- zsh -c 'curl -sS https://github.com'
+pbpaste | sour exec -i -- pbcopy          # copy text to the VM's clipboard
+sour exec -- pbpaste | pbcopy             # and back
+```
+
+Shutting the guest down this way can report `Transport became inactive`; judge by `sour run`'s exit
+status.
 
 ## `sour volume`
 

@@ -3,6 +3,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 
 use crate::cli::doctor::{self, DoctorArgs};
+use crate::cli::exec::{self, ExecArgs};
 use crate::cli::image::{self, ImageArgs};
 use crate::cli::info::{self, InfoArgs};
 use crate::cli::logs::{self, LogsArgs};
@@ -26,6 +27,8 @@ pub(crate) struct Cli {
 enum Command {
     /// Run a throwaway VM behind the network policy.
     Run(RunArgs),
+    /// Run a command in a running sour VM.
+    Exec(ExecArgs),
     /// Install or upgrade the tools sour needs.
     Setup,
     /// Check that the host prerequisites are installed.
@@ -72,6 +75,7 @@ fn route(cli: Cli) -> ExitCode {
 fn dispatch(command: Command) -> ExitCode {
     match command {
         Command::Run(args) => run::run(args),
+        Command::Exec(args) => exec::run(args),
         Command::Setup => setup::run(),
         Command::Doctor(args) => doctor::run(args),
         Command::Image(args) => image::run(args),
@@ -88,7 +92,12 @@ impl Command {
     fn uses_storage(&self) -> bool {
         matches!(
             self,
-            Self::Run(_) | Self::Setup | Self::Doctor(_) | Self::Image(_) | Self::Volume(_)
+            Self::Run(_)
+                | Self::Exec(_)
+                | Self::Setup
+                | Self::Doctor(_)
+                | Self::Image(_)
+                | Self::Volume(_)
         )
     }
 }
@@ -113,6 +122,8 @@ mod tests {
             &["sour", "image", "build", "team/sour.toml", "--yes"],
             &["sour", "image", "build", "--file", "image.toml"],
             &["sour", "image", "build", "--flavor", "xcode"],
+            &["sour", "exec", "--", "ls"],
+            &["sour", "exec", "-i", "sour-run-1-aa", "--", "pbcopy"],
             &["sour", "setup"],
             &["sour", "doctor"],
             &["sour", "image", "build"],

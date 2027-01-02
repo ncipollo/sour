@@ -62,7 +62,7 @@ pub struct DenyRule {
 }
 
 /// One `[[inject]]` entry: a header the proxy adds to requests for a host.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Injection {
     pub host: String,

@@ -28,6 +28,9 @@ pub(super) fn build(listen: SocketAddr, files: &RunFiles) -> Vec<OsString> {
         // Keeps request URLs, which can carry secrets, out of the captured output.
         "flow_detail=0".into(),
     ];
+    if let Some(secrets) = &files.secrets {
+        options.push(path_option("sour_secrets", secrets));
+    }
     if let Some(recording) = &files.recording {
         options.push(path_option("sour_db", &recording.db_path));
         options.push(format!("sour_run={}", recording.run_id).into());
@@ -56,6 +59,7 @@ mod tests {
             config_dir: "/data/mitmproxy".into(),
             addon: "/run/sour_policy.py".into(),
             policy: "/run/policy.compiled.json".into(),
+            secrets: None,
             log: "/run/ready.jsonl".into(),
             output: "/run/mitmdump.log".into(),
             recording: None,
@@ -73,6 +77,14 @@ mod tests {
         let args = build("127.0.0.1:0".parse().unwrap(), &files);
         assert!(args.contains(&OsString::from("sour_db=/data/requests.db")));
         assert!(args.contains(&OsString::from("sour_run=12-ab")));
+    }
+
+    #[test]
+    fn the_secret_socket_is_an_option_and_no_value_is_an_argument() {
+        let mut files = files();
+        files.secrets = Some("/run/secrets.sock".into());
+        let args = build("127.0.0.1:0".parse().unwrap(), &files);
+        assert!(args.contains(&OsString::from("sour_secrets=/run/secrets.sock")));
     }
 
     #[test]

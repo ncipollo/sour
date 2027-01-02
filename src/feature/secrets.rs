@@ -1,6 +1,12 @@
-//! Turning `[[inject]]` rules into header values, on the host, at the start of a run.
+//! Turning `[[inject]]` rules into header values, on the host. Variables are read when the run
+//! starts; commands run when a request needs their value (see [`Injector`]).
 
-use std::collections::HashMap;
+mod injector;
+mod server;
+
+pub use injector::Injector;
+pub use server::SecretServer;
+
 use std::error::Error;
 use std::ffi::OsString;
 use std::fmt;
@@ -8,7 +14,7 @@ use std::process::Stdio;
 
 use tokio::process::Command;
 
-use crate::feature::policy::{Injection, Part, Source};
+use crate::feature::policy::Source;
 use crate::feature::watchdog::{self, Guard, Scope};
 
 /// A header value. It has no `Display` or `Serialize`, so it cannot be written out by accident.
@@ -46,13 +52,19 @@ pub enum SecretError {
         header: String,
         problem: Problem,
     },
+    /// The proxy asked for a header that no rule injects.
+    NoRule {
+        host: String,
+        header: String,
+    },
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Problem {
     Unset,
     Empty,
     NotPrintable,
+    TimedOut,
     Failed(String),
 }
 
@@ -62,6 +74,7 @@ impl fmt::Display for Problem {
             Self::Unset => f.write_str("is not set"),
             Self::Empty => f.write_str("gave an empty value"),
             Self::NotPrintable => f.write_str("gave a value that is not one line of ASCII"),
+            Self::TimedOut => f.write_str("did not finish in time"),
             Self::Failed(reason) => write!(f, "failed ({reason})"),
         }
     }
@@ -84,61 +97,54 @@ impl fmt::Display for SecretError {
                 f,
                 "cannot inject: the command for header {header:?} of {host:?} {problem}"
             ),
+            Self::NoRule { host, header } => {
+                write!(
+                    f,
+                    "cannot inject: no rule for header {header:?} of {host:?}"
+                )
+            }
         }
     }
 }
 
 impl Error for SecretError {}
 
-/// The finished value of each rule, in order. A source used twice is read once.
-pub async fn resolve(
-    injections: &[Injection],
-    variables: &Variables<'_>,
-) -> Result<Vec<Secret>, SecretError> {
-    let mut found: HashMap<&Source, String> = HashMap::new();
-    let mut values = Vec::with_capacity(injections.len());
-    for injection in injections {
-        let mut value = String::new();
-        for part in injection.value.parts() {
-            match part {
-                Part::Literal(text) => value.push_str(text),
-                Part::Reference(source) => {
-                    if !found.contains_key(source) {
-                        let read = read(source, variables).await;
-                        let read = read.map_err(|problem| error(source, injection, problem))?;
-                        found.insert(source, read);
-                    }
-                    value.push_str(&found[source]);
-                }
-            }
-        }
-        values.push(Secret::new(value));
-    }
-    Ok(values)
+/// Where a command's error output goes.
+#[derive(Clone, Copy)]
+enum Errors {
+    /// To the terminal, when the run starts and the user is watching.
+    Show,
+    /// Nowhere: a command that runs for each request would repeat its warnings.
+    Hide,
 }
 
-fn error(source: &Source, injection: &Injection, problem: Problem) -> SecretError {
+fn error(source: &Source, host: &str, header: &str, problem: Problem) -> SecretError {
     match source {
         Source::Env(name) => SecretError::Variable {
             name: name.clone(),
             problem,
         },
         Source::Command(_) => SecretError::Command {
-            host: injection.host.clone(),
-            header: injection.header.clone(),
+            host: host.to_owned(),
+            header: header.to_owned(),
             problem,
         },
     }
 }
 
-async fn read(source: &Source, variables: &Variables<'_>) -> Result<String, Problem> {
-    let value = match source {
-        Source::Env(name) => variables(name)
-            .ok_or(Problem::Unset)?
-            .into_string()
-            .map_err(|_| Problem::NotPrintable)?,
-        Source::Command(command) => output_of(command).await?,
-    };
+fn read_variable(name: &str, variables: &Variables<'_>) -> Result<String, Problem> {
+    let value = variables(name)
+        .ok_or(Problem::Unset)?
+        .into_string()
+        .map_err(|_| Problem::NotPrintable)?;
+    checked(value)
+}
+
+async fn read_command(command: &str, errors: Errors) -> Result<String, Problem> {
+    checked(output_of(command, errors).await?)
+}
+
+fn checked(value: String) -> Result<String, Problem> {
     if value.is_empty() {
         return Err(Problem::Empty);
     }
@@ -150,15 +156,18 @@ async fn read(source: &Source, variables: &Variables<'_>) -> Result<String, Prob
 }
 
 /// Standard output without trailing newlines. The command stays in the terminal's process group,
-/// so Ctrl-C reaches it, and its errors are shown to the user.
-async fn output_of(command: &str) -> Result<String, Problem> {
+/// so Ctrl-C reaches it.
+async fn output_of(command: &str, errors: Errors) -> Result<String, Problem> {
     let failed = |error: std::io::Error| Problem::Failed(error.to_string());
     let mut shell = Command::new("/bin/bash");
     shell
         .args(["-c", command])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit());
+        .stderr(match errors {
+            Errors::Show => Stdio::inherit(),
+            Errors::Hide => Stdio::null(),
+        });
     // If this is cancelled, dropping the guard kills the command and what it started.
     let watch = watchdog::watch(shell.as_std_mut(), Scope::Tree).map_err(failed)?;
     let child = shell.spawn().map_err(failed)?;

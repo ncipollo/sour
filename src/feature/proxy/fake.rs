@@ -85,7 +85,7 @@ mod tests {
                 deny: Vec::new(),
                 inject: Vec::new(),
             },
-            injected: Vec::new(),
+            injector: None,
             status_path: "log".into(),
             recording: None,
             data_dir: "data".into(),

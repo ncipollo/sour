@@ -16,6 +16,8 @@ pub(super) struct RunFiles {
     pub config_dir: PathBuf,
     pub addon: PathBuf,
     pub policy: PathBuf,
+    /// The socket where the proxy asks for the values to inject, if there are any.
+    pub secrets: Option<PathBuf>,
     pub log: PathBuf,
     /// The proxy's own standard output and error.
     pub output: PathBuf,
@@ -51,6 +53,10 @@ impl RunFiles {
             config_dir,
             addon,
             policy,
+            secrets: config
+                .injector
+                .is_some()
+                .then(|| run_dir.join("secrets.sock")),
             log: config.status_path.clone(),
             output: run_dir.join("mitmdump.log"),
             recording: config.recording.clone(),

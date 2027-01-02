@@ -342,8 +342,9 @@ async fn resolved_secrets_reach_the_proxy() {
         .run_until_booted(|| fixture.machine.shut_down())
         .await
         .unwrap();
-    let injected = fixture.proxy.injected();
-    assert_eq!(injected, [Secret::new("Bearer hunter2".to_owned())]);
+    let injector = fixture.proxy.injector().unwrap();
+    let value = injector.value("a.com", "Authorization").await.unwrap();
+    assert_eq!(value, Secret::new("Bearer hunter2".to_owned()));
 }
 
 #[tokio::test]

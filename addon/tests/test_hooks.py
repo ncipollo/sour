@@ -1,15 +1,16 @@
 import asyncio
-import io
 import ipaddress
 import json
 import sqlite3
+import tempfile
 import types
+from unittest import mock
 
 import pytest
 from mitmproxy.test import tflow
 
 from conftest import RUN_ID, compiled, new_db, read_requests
-from sour_policy import BlockedAddress, Policy, RequestDb, SourPolicy, read_values
+from sour_policy import BlockedAddress, Policy, RequestDb, SecretClient, SecretUnavailable, SourPolicy
 
 
 @pytest.fixture
@@ -140,8 +141,10 @@ def test_a_deny_beats_an_allow(addon):
 
 
 def test_only_the_listed_methods_get_through_and_get_the_header(addon):
-    addon.policy = Policy(compiled(("ip", "203.0.113.7", [443], ["GET"])))
-    addon.headers = [(ipaddress.ip_address("203.0.113.7"), "X-Key", "hunter2")]
+    addon.policy = Policy(
+        compiled(("ip", "203.0.113.7", [443], ["GET"]), inject=[("203.0.113.7", "X-Key")])
+    )
+    addon.secrets = FakeSecrets({("203.0.113.7", "X-Key"): "hunter2"})
     connect = request_to("203.0.113.7", 443, method="CONNECT")
     assert run(addon.http_connect, connect).response is None
 
@@ -208,10 +211,31 @@ def test_other_protocols_are_blocked(addon, make):
     assert events(addon)[0]["event"] == "blocked_protocol"
 
 
+class FakeSecrets:
+    """Stands in for sour: the value for each (host, header), or an error to raise."""
+
+    def __init__(self, values=None, error=None):
+        self.values = dict(values or {})
+        self.error = error
+        self.asked = []
+
+    async def fetch(self, host, header):
+        self.asked.append((host, header))
+        if self.error:
+            raise SecretUnavailable(self.error)
+        return self.values[(host, header)]
+
+
 @pytest.fixture
 def injecting(addon):
-    addon.policy = Policy(compiled(("ip", "203.0.113.7", [80, 443]), ("ip", "203.0.113.8", [443])))
-    addon.headers = [(ipaddress.ip_address("203.0.113.7"), "X-Key", "hunter2")]
+    addon.policy = Policy(
+        compiled(
+            ("ip", "203.0.113.7", [80, 443]),
+            ("ip", "203.0.113.8", [443]),
+            inject=[("203.0.113.7", "X-Key")],
+        )
+    )
+    addon.secrets = FakeSecrets({("203.0.113.7", "X-Key"): "hunter2"})
     return addon
 
 
@@ -265,19 +289,153 @@ def test_does_not_inject_into_connect_or_denied_requests(injecting):
         assert "x-key" not in flow.request.headers
 
 
-def test_reads_one_value_per_rule():
-    assert read_values(io.BytesIO(b'["a b", "c"]'), 2) == ["a b", "c"]
+@pytest.mark.parametrize("hook", ["requestheaders", "request"])
+def test_asks_for_the_value_each_time_it_injects(injecting, hook):
+    for _ in range(2):
+        run(getattr(injecting, hook), secure_request())
+    assert injecting.secrets.asked == [("203.0.113.7", "X-Key")] * 2
+
+
+def test_asks_once_for_a_request_that_both_hooks_see(injecting):
+    flow = secure_request()
+    run(injecting.requestheaders, flow)
+    run(injecting.request, flow)
+    assert injecting.secrets.asked == [("203.0.113.7", "X-Key")]
+    assert flow.request.headers["x-key"] == "hunter2"
+
+
+def test_a_new_value_is_used_at_once(injecting):
+    first, second = secure_request(), secure_request()
+    run(injecting.requestheaders, first)
+    injecting.secrets.values[("203.0.113.7", "X-Key")] = "refreshed"
+    run(injecting.requestheaders, second)
+    assert first.request.headers["x-key"] == "hunter2"
+    assert second.request.headers["x-key"] == "refreshed"
+
+
+@pytest.mark.parametrize("hook", ["requestheaders", "request"])
+def test_a_request_without_its_value_is_blocked_and_says_why(injecting, hook):
+    injecting.secrets.error = "cannot inject: the command for header X-Key failed (exit status: 1)"
+    flow = secure_request()
+    flow.request.headers["x-key"] = "placeholder"
+    run(getattr(injecting, hook), flow)
+    assert flow.response.status_code == 403
+    assert "x-key" not in flow.response.headers
+    reasons = [e["reason"] for e in events(injecting) if e["event"] == "error"]
+    assert reasons == ["cannot inject X-Key for 203.0.113.7: " + injecting.secrets.error]
+    assert "allow" not in [e["event"] for e in events(injecting)]
+
+
+def test_a_request_is_never_sent_after_a_failure_in_the_first_hook(injecting):
+    injecting.secrets.error = "no"
+    flow = secure_request()
+    run(injecting.requestheaders, flow)
+    injecting.secrets.error = None
+    run(injecting.request, flow)
+    assert flow.response.status_code == 403
+    assert len(injecting.secrets.asked) == 1
+
+
+def test_a_streamed_request_without_its_value_is_killed(injecting):
+    injecting.secrets.error = "no"
+    flow = secure_request()
+    flow.live = True
+    flow.request.stream = True
+    run(injecting.requestheaders, flow)
+    assert flow.error is not None and flow.response is None
+
+
+def test_no_secrets_are_asked_for_plain_http_or_other_hosts(injecting):
+    run(injecting.requestheaders, request_to("203.0.113.7", 80))
+    run(injecting.requestheaders, secure_request("203.0.113.8"))
+    assert injecting.secrets.asked == []
+
+
+def test_the_policy_keeps_the_names_of_its_rules_as_written():
+    policy = Policy(compiled(("exact", "a.test", [443]), inject=[("a.test", "X-Key")]))
+    assert policy.injection_hosts == ["a.test"]
 
 
 @pytest.mark.parametrize(
-    "data",
-    [b"", b"hunter2", b'["hunter2"', b"\xffhunter2", b'"hunter2"', b"[]", b'["hunter2", "hunter2"]',
-     b"[1]", b'[""]', b'["hunter2\\r\\nHost: a"]'],
+    "reply",
+    [None, [], "hunter2", {}, {"value": 1}, {"value": ""}, {"value": "a\r\nHost: b"},
+     {"value": "hunter2", "error": "x"}, {"error": 1}, {"error": "a\nb"}, {"other": "hunter2"}],
 )
-def test_bad_values_are_rejected_without_quoting_them(data):
-    with pytest.raises(ValueError) as error:
-        read_values(io.BytesIO(data), 1)
+def test_a_reply_that_is_not_understood_is_refused_without_quoting_it(reply):
+    with pytest.raises(SecretUnavailable) as error:
+        SecretClient.value_of(reply)
     assert "hunter2" not in str(error.value)
+
+
+def test_a_value_and_an_error_are_read_from_a_reply():
+    assert SecretClient.value_of({"value": "Bearer a b"}) == "Bearer a b"
+    with pytest.raises(SecretUnavailable, match="no token"):
+        SecretClient.value_of({"error": "no token"})
+
+
+def serve(tmp_path, answer):
+    """A socket like sour's, answering each request line with `answer(line)`."""
+    # A short path: a Unix socket's name is limited to about 100 bytes.
+    path = tempfile.mkdtemp(prefix="sour-") + "/s.sock"
+
+    async def handle(reader, writer):
+        line = await reader.readline()
+        reply = answer(line)
+        if reply is not None:
+            writer.write(reply)
+            await writer.drain()
+        writer.close()
+
+    return path, handle
+
+
+def ask(tmp_path, answer, timeout=None):
+    async def main():
+        path, handle = serve(tmp_path, answer)
+        server = await asyncio.start_unix_server(handle, path)
+        try:
+            client = SecretClient(path)
+            if timeout:
+                with mock.patch("sour_policy.SECRET_TIMEOUT", timeout):
+                    return await client.fetch("a.test", "X-Key")
+            return await client.fetch("a.test", "X-Key")
+        finally:
+            server.close()
+
+    return asyncio.run(main())
+
+
+def test_the_client_asks_over_the_socket(tmp_path):
+    seen = []
+
+    def answer(line):
+        seen.append(json.loads(line))
+        return b'{"value": "Bearer hunter2"}\n'
+
+    assert ask(tmp_path, answer) == "Bearer hunter2"
+    assert seen == [{"host": "a.test", "header": "X-Key"}]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [lambda line: b"not json\n", lambda line: b"", lambda line: b'{"value": 3}\n'],
+    ids=["garbled", "closed", "wrong type"],
+)
+def test_the_client_fails_when_the_answer_is_no_good(tmp_path, answer):
+    with pytest.raises(SecretUnavailable):
+        ask(tmp_path, answer)
+
+
+def test_the_client_fails_when_sour_is_gone(tmp_path):
+    client = SecretClient(str(tmp_path / "missing.sock"))
+    with pytest.raises(SecretUnavailable, match="cannot be reached"):
+        asyncio.run(client.fetch("a.test", "X-Key"))
+
+
+def test_the_client_gives_up_on_a_silent_sour(tmp_path):
+    silent = lambda line: None  # noqa: E731
+    with pytest.raises(SecretUnavailable):
+        ask(tmp_path, silent, timeout=0.2)
 
 
 @pytest.mark.parametrize("hook", ["requestheaders", "request", "http_connect"])

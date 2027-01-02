@@ -111,7 +111,7 @@ impl Setup {
             .start(ProxyConfig {
                 listen: any_loopback_port(),
                 policy: self.definition.policy.clone(),
-                injected: Vec::new(),
+                injector: None,
                 status_path: status_path.clone(),
                 recording: Some(Recording {
                     db_path: request_log::db_path(&self.data_dir),

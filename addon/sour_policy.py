@@ -15,7 +15,6 @@ import json
 import os
 import re
 import sqlite3
-import sys
 from datetime import datetime, timezone
 
 from mitmproxy import ctx, http
@@ -34,6 +33,8 @@ TOKEN = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")  # Header names and methods.
 HEADER_VALUE = re.compile(r"[ -~]+")
 # These answer with the request they received, which would hand an injected value to the client.
 ECHO_METHODS = {"CONNECT", "TRACE", "TRACK"}
+# sour gives a command 30 seconds, and the rest is for the socket.
+SECRET_TIMEOUT = 40
 
 
 # The version of `PRAGMA user_version` that this addon writes. See migrations/.
@@ -214,6 +215,8 @@ class Policy:
         self.rules = [self._rule(rule) for rule in document["allow"]]
         self.denials = [self._rule(rule, any_port=True) for rule in document["deny"]]
         self.injections = [self._injection(rule) for rule in document["inject"]]
+        # The names as the compiled policy spells them, which is how sour knows the rules.
+        self.injection_hosts = [rule["host"] for rule in document["inject"]]
 
     @staticmethod
     def _rule(rule, any_port=False):
@@ -337,19 +340,50 @@ class Policy:
         return next(filter(None, refusals), None)
 
 
-def read_values(stream, count):
-    """The values for the inject rules, in order. No error here may quote the input."""
-    try:
-        values = json.loads(stream.read())
-    except ValueError:
-        raise ValueError("the injected values are not valid JSON") from None
-    if not (
-        type(values) is list
-        and len(values) == count
-        and all(type(v) is str and HEADER_VALUE.fullmatch(v) for v in values)
-    ):
-        raise ValueError("the injected values do not fit the inject rules")
-    return values
+class SecretUnavailable(Exception):
+    """A value cannot be had. The message is safe to log: it never holds a value."""
+
+
+class SecretClient:
+    """Asks sour for the value of an inject rule, each time a request needs it. One line each way
+    over a Unix socket that only this user can open: see src/feature/secrets/server.rs."""
+
+    def __init__(self, path):
+        self.path = path
+
+    async def fetch(self, host, header):
+        try:
+            return await asyncio.wait_for(self.ask(host, header), SECRET_TIMEOUT)
+        except SecretUnavailable:
+            raise
+        except asyncio.TimeoutError:
+            raise SecretUnavailable("sour did not answer in time") from None
+        except (OSError, ValueError, EOFError):
+            raise SecretUnavailable("sour cannot be reached") from None
+
+    async def ask(self, host, header):
+        reader, writer = await asyncio.open_unix_connection(self.path)
+        try:
+            writer.write(json.dumps({"host": host, "header": header}).encode() + b"\n")
+            await writer.drain()
+            reply = json.loads(await reader.readline())
+        finally:
+            writer.close()
+        return self.value_of(reply)
+
+    @staticmethod
+    def value_of(reply):
+        """The value in a reply. Nothing here may quote the reply, which can hold the value."""
+        if type(reply) is not dict:
+            raise SecretUnavailable("sour gave an answer that is not understood")
+        if set(reply) == {"value"} and type(reply["value"]) is str:
+            if not HEADER_VALUE.fullmatch(reply["value"]):
+                raise SecretUnavailable("sour gave a value that is not a header value")
+            return reply["value"]
+        message = reply.get("error") if set(reply) == {"error"} else None
+        if type(message) is str and HEADER_VALUE.fullmatch(message):
+            raise SecretUnavailable(message[:200])
+        raise SecretUnavailable("sour gave an answer that is not understood")
 
 
 def wire_host(host):
@@ -435,11 +469,12 @@ class SourPolicy:
         self.db = None
         self.tunnels = {}  # Client connection id -> the destination its CONNECT was allowed.
         self.recorded = set()  # Clients whose tunnel was accepted only to see what it requests.
-        self.headers = []  # (host, header, value) to inject.
+        self.secrets = None  # Where the values to inject come from, when there are any.
 
     def load(self, loader):
         loader.add_option("sour_policy", str, "", "Path of the compiled policy.")
         loader.add_option("sour_status", str, "", "Path of the file that reports readiness.")
+        loader.add_option("sour_secrets", str, "", "Path of the socket that serves injected values.")
         loader.add_option("sour_db", str, "", "Path of the request database.")
         loader.add_option("sour_run", str, "", "The run that requests belong to.")
 
@@ -470,10 +505,10 @@ class SourPolicy:
         with open(options.sour_policy, "rb") as file:
             data = file.read()
         self.policy = Policy(data)
-        injections = self.policy.injections
-        if injections:
-            values = read_values(sys.stdin.buffer, len(injections))
-            self.headers = [(*rule, value) for rule, value in zip(injections, values)]
+        if self.policy.injections:
+            if not options.sour_secrets:
+                raise ValueError("the policy injects headers but there is nowhere to ask for them")
+            self.secrets = SecretClient(options.sour_secrets)
         self.guard_resolver(asyncio.get_running_loop())
         addresses = ctx.master.addons.get("proxyserver").listen_addrs()
         if not addresses or not all(ipaddress.ip_address(a[0]).is_loopback for a in addresses):
@@ -596,17 +631,36 @@ class SourPolicy:
         block(flow)
         return False
 
-    def inject(self, flow):
-        """Adds the secret headers to an allowed request, replacing any the client sent."""
+    async def inject(self, flow):
+        """Adds the secret headers to an allowed request, replacing any the client sent. Each value
+        is asked for now, so that one refreshed on the host is used. A request that cannot get
+        one is blocked, and never goes out with a placeholder or an old value."""
         request = flow.request
         # mitmproxy connects with TLS, and verifies the server, for exactly the https requests.
         if request.scheme != "https" or request.method.upper() in ECHO_METHODS:
             return
+        if flow.metadata.get("sour_injected"):
+            return  # `requestheaders` came first, and the headers are still there.
         destination = parse_host(wire_host(request.host))
-        for host, header, value in self.headers:
-            if host == destination:
-                # HTTP/2 allows only lowercase names.
-                request.headers[header.lower() if request.is_http2 else header] = value
+        rules = zip(self.policy.injections, self.policy.injection_hosts)
+        for (host, header), name in rules:
+            if host != destination:
+                continue
+            try:
+                value = await self.secrets.fetch(name, header)
+            except SecretUnavailable as error:
+                self.refuse_injection(flow, name, header, error)
+                return
+            # HTTP/2 allows only lowercase names.
+            request.headers[header.lower() if request.is_http2 else header] = value
+        flow.metadata["sour_injected"] = True
+
+    def refuse_injection(self, flow, host, header, error):
+        self.log("error", reason=f"cannot inject {header} for {host}: {error}")
+        flow.metadata.pop("sour_rule", None)
+        flow.metadata["sour_denied"] = True
+        # Without it, a request that was streamed would go on with what the client sent.
+        block(flow)
 
     def records_paths(self, flow):
         """Whether a refused CONNECT is accepted locally, so that the requests in it can be
@@ -639,12 +693,12 @@ class SourPolicy:
     async def requestheaders(self, flow):
         # Injected here already: a streamed request is sent before the `request` hook.
         if await self.decide(flow):
-            self.inject(flow)
+            await self.inject(flow)
 
     @fail_closed
     async def request(self, flow):
         if not flow.metadata.get("sour_denied") and await self.decide(flow):
-            self.inject(flow)
+            await self.inject(flow)
 
     @fail_closed
     def response(self, flow):

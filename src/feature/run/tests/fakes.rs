@@ -13,7 +13,7 @@ use crate::feature::network::NetworkError;
 use crate::feature::proxy::fake::{FakeHandle, FakeProxy};
 use crate::feature::proxy::{Proxy, ProxyConfig, ProxyError, ProxyHandle};
 use crate::feature::run::save::GUEST_STOPPED;
-use crate::feature::secrets::Secret;
+use crate::feature::secrets::Injector;
 use crate::feature::vm::{RunOptions, VmName};
 
 /// Which step goes wrong.
@@ -143,7 +143,7 @@ impl CommandRunner for TestRunner {
 pub(super) struct TestProxy {
     journal: Journal,
     inner: FakeProxy,
-    injected: Mutex<Vec<Secret>>,
+    injector: Mutex<Option<Arc<Injector>>>,
 }
 
 impl TestProxy {
@@ -156,13 +156,13 @@ impl TestProxy {
         Self {
             journal: journal.clone(),
             inner,
-            injected: Mutex::default(),
+            injector: Mutex::default(),
         }
     }
 
-    /// What the proxy was last given to inject.
-    pub(super) fn injected(&self) -> Vec<Secret> {
-        self.injected.lock().unwrap().clone()
+    /// What the proxy was last given to ask for the values to inject.
+    pub(super) fn injector(&self) -> Option<Arc<Injector>> {
+        self.injector.lock().unwrap().clone()
     }
 
     pub(super) fn crash(&self) {
@@ -179,7 +179,7 @@ impl Proxy for &TestProxy {
     type Handle = TestHandle;
 
     async fn start(&self, config: ProxyConfig) -> Result<TestHandle, ProxyError> {
-        self.injected.lock().unwrap().clone_from(&config.injected);
+        self.injector.lock().unwrap().clone_from(&config.injector);
         let inner = self.inner.start(config).await?;
         self.journal.add("proxy ready");
         Ok(TestHandle {

@@ -44,8 +44,8 @@ pub struct RunRequest {
     pub policy: Input,
     /// Whether to fetch the repository the policy extends.
     pub refresh: Refresh,
-    /// The golden image to clone.
-    pub image: String,
+    /// The golden image to clone. Without one, the config's `[run] image`, else the default.
+    pub image: Option<String>,
     pub volumes: Vec<VolumeMount>,
     pub headless: bool,
     /// Share the clipboard between the host and the VM.

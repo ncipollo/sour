@@ -9,12 +9,47 @@ mod tools;
 use std::path::PathBuf;
 
 use crate::feature::command::CommandRunner;
+use crate::feature::config::Config;
 
 pub use platform::Platform;
 pub use report::{CheckResult, PreflightError, Status};
 
 /// The golden image used when none is named.
 pub const DEFAULT_IMAGE: &str = "sour-golden-base";
+
+/// What `sour doctor` looks for: the image a run would clone, and the image the config builds.
+pub struct Images {
+    pub run: String,
+    /// The `image` section's own name, when it differs from `run`.
+    pub built: Option<String>,
+    /// Why `sour.toml` could not be read.
+    pub config_error: Option<String>,
+}
+
+impl Images {
+    /// `--image`, else what `sour.toml` in the working directory says, else the default.
+    pub fn choose(flag: Option<String>) -> Self {
+        let config = Config::default_path().map(|path| Config::load(&path));
+        let (config, config_error) = match config {
+            Some(Ok(config)) => (Some(config), None),
+            Some(Err(error)) => (None, Some(error.to_string())),
+            None => (None, None),
+        };
+        let run = flag
+            .or_else(|| config.as_ref()?.run_image().map(str::to_owned))
+            .unwrap_or_else(|| DEFAULT_IMAGE.to_owned());
+        let built = config
+            .as_ref()
+            .and_then(Config::declared_image_name)
+            .filter(|name| *name != run)
+            .map(str::to_owned);
+        Self {
+            run,
+            built,
+            config_error,
+        }
+    }
+}
 
 /// Everything the checks look at.
 pub struct Context<'a> {
@@ -35,6 +70,19 @@ pub fn check_all(context: &Context) -> Vec<CheckResult> {
         image::running_vms(context.runner),
         tools::git(context.runner),
     ]
+}
+
+/// The checks of `sour doctor`, plus the config's own: that it reads, and that the image it
+/// builds exists.
+pub fn check_config(context: &Context, images: &Images) -> Vec<CheckResult> {
+    let mut results = check_all(context);
+    if let Some(error) = &images.config_error {
+        results.push(CheckResult::warn("config", error.clone(), "fix sour.toml"));
+    }
+    if let Some(built) = &images.built {
+        results.push(image::built_image(context.runner, built));
+    }
+    results
 }
 
 /// Aborts `sour setup` before it installs anything on a host that cannot run `sour`.

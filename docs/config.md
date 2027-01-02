@@ -65,6 +65,22 @@ When a section has both a `file` and settings of its own, the settings go on top
 | `env` | Both; the section's wins for a name in both. |
 | `include` | Both. Includes in the section are relative to the config. |
 
+## The image a run starts from
+
+```toml
+version = 1
+
+[run]
+image = "sour-mini"          # what `sour run` clones when --image is not given
+```
+
+`sour run` clones `--image` if given, else `[run] image` of the config it reads, else
+`sour-golden-base`. It is separate from the `image` section, whose `name` is what `sour image build`
+creates, so it can name an image made another way, such as a copy saved with `--save-as`. An image
+that does not exist is an error naming it; there is no fallback. Only your own config sets it:
+`extends` does not bring it, and `--policy` reads no config. The image is read when the run starts.
+`--save` replaces the configured image.
+
 ## Extending a shared config
 
 ```toml

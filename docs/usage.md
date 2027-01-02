@@ -48,7 +48,7 @@ afterwards unless you [save it](#saving-a-vm).
 |---|---|---|
 | `config` | `./sour.toml` | The [config](config.md) whose `policy` section to use. Fails if no path is given and the working directory has no `sour.toml`. |
 | `--policy <file>` | none | A [network policy](policy.md) file on its own, in place of a config. |
-| `--image <name>` | `sour-golden-base` | The golden image to clone. |
+| `--image <name>` | `[run] image` of the [config](config.md#the-image-a-run-starts-from), else `sour-golden-base` | The golden image to clone. |
 | `--volume <name[:ro]>` | none | Attach a [volume](#sour-volume) at `/Volumes/<name>`, read-only with `:ro`. Repeat for more. |
 | `--headless` | off | Run without a window. Use `sour exec` to work in it. |
 | `--clipboard` | off | Share the clipboard between the Mac and the VM, both ways. Needs a window, so it conflicts with `--headless`. Weakens isolation: see [what it protects against](#how-it-works-and-what-it-protects-against). |
@@ -235,11 +235,13 @@ Exit status is 0 on success, including when you decline the image, and 1 on fail
 
 Checks the host, Tart, mitmproxy (its version, and that it can load the policy addon), the golden image, the proxy CA, the number of running VMs and
 `git`, which only [shared configuration](repositories.md) needs.
+If `./sour.toml` exists, doctor looks for the image that `sour run` would clone from it (`[run] image`), and
+warns when the `image` section's own `name` has not been built. An unreadable `sour.toml` is a warning.
 Exit status is 1 if a required check fails.
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--image <name>` | `sour-golden-base` | The golden image to look for. |
+| `--image <name>` | `[run] image` of `./sour.toml`, else `sour-golden-base` | The golden image to look for. |
 
 ## `sour policy check <file>`
 

@@ -4,22 +4,24 @@ use clap::Args;
 
 use crate::feature::command::SystemRunner;
 use crate::feature::data_dir::data_dir;
-use crate::feature::doctor::{self, Context, DEFAULT_IMAGE, Platform, Status};
+use crate::feature::doctor::{self, Context, Images, Platform, Status};
 
 #[derive(Args)]
 pub struct DoctorArgs {
-    /// The golden image to look for.
-    #[arg(long, default_value = DEFAULT_IMAGE)]
-    image: String,
+    /// The golden image to look for [default: `[run] image` of ./sour.toml, else sour-golden-base].
+    #[arg(long)]
+    image: Option<String>,
 }
 
 pub fn run(args: DoctorArgs) -> ExitCode {
-    let results = doctor::check_all(&Context {
+    let images = Images::choose(args.image);
+    let context = Context {
         runner: &SystemRunner,
         platform: Platform::current(),
         data_dir: data_dir(),
-        image: args.image,
-    });
+        image: images.run.clone(),
+    };
+    let results = doctor::check_config(&context, &images);
     for result in &results {
         println!("{result}");
     }

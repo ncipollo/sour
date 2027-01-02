@@ -5,7 +5,6 @@ use clap::Args;
 
 use crate::cli::report;
 use crate::feature::config::Input;
-use crate::feature::doctor::DEFAULT_IMAGE;
 use crate::feature::repo::Refresh;
 use crate::feature::run::{self, RunRequest, SaveRequest};
 use crate::feature::volume::VolumeMount;
@@ -18,9 +17,9 @@ pub struct RunArgs {
     /// A network policy file on its own, in place of a config.
     #[arg(long)]
     policy: Option<PathBuf>,
-    /// The golden image to clone.
-    #[arg(long, default_value = DEFAULT_IMAGE)]
-    image: String,
+    /// The golden image to clone [default: `[run] image` of the config, else sour-golden-base].
+    #[arg(long)]
+    image: Option<String>,
     /// Attach a volume, mounted at /Volumes/<name>; add :ro to keep the VM from writing to it.
     /// Repeat for more.
     #[arg(long = "volume", value_name = "NAME[:ro]")]

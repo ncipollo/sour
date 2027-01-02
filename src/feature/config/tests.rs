@@ -438,3 +438,38 @@ fn a_config_without_a_policy_section_has_only_itself() {
     let (folder, config) = config("version = 1\n", &[]);
     assert_eq!(config.policy_files(), [folder.path().join("sour.toml")]);
 }
+
+#[test]
+fn a_run_table_names_the_image_runs_start_from() {
+    let (_folder, config) = config("version = 1\n[run]\nimage = \"sour-mini\"\n", &[]);
+    assert_eq!(config.run_image(), Some("sour-mini"));
+}
+
+#[test]
+fn without_a_run_table_there_is_no_run_image() {
+    let (_folder, config) = config("version = 1\n[image]\nname = \"other\"\n", &[]);
+    assert_eq!(config.run_image(), None);
+}
+
+#[test]
+fn a_bad_run_table_is_an_error() {
+    let cases = [
+        "run = \"sour-mini\"",
+        "[run]\nimage = 3",
+        "[run]\nimage = \"\"",
+        "[run]\nimages = \"x\"",
+    ];
+    for case in cases {
+        let text = format!("version = 1\n{case}\n");
+        let error = Config::parse(&text, Path::new("sour.toml")).unwrap_err();
+        assert!(error.to_string().contains("`run`"), "{case}: {error}");
+    }
+}
+
+#[test]
+fn the_image_section_can_declare_the_name_it_builds() {
+    let (_inline, named) = config("version = 1\n[image]\nname = \"dev\"\n", &[]);
+    assert_eq!(named.declared_image_name(), Some("dev"));
+    let (_file, from_file) = config("version = 1\nimage = \"image.toml\"\n", &[]);
+    assert_eq!(from_file.declared_image_name(), None);
+}

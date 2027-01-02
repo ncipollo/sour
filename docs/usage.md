@@ -69,6 +69,9 @@ sour: VM ready
 The second appears once the Tart guest agent answers. An image without the agent runs as usual but
 never prints it.
 
+While it runs, edits to the policy file apply without a restart: see
+[changing the policy during a run](policy.md#changing-the-policy-during-a-run).
+
 The VM is not created until the proxy has loaded the policy. If the proxy or the virtual network
 fails, the VM is stopped. Exit status is 0 when the VM shut down cleanly, 1 for any failure,
 including an interrupt, and 2 for bad arguments.

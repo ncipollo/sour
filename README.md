@@ -81,6 +81,9 @@ header = "Authorization"
 value = "Bearer ${{cmd:gh auth token}}"   # runs on your Mac, when a request needs it
 ```
 
+A running VM follows edits to the policy file within a few seconds; an invalid edit is refused and
+the old policy stays in force.
+
 Check a policy with `sour policy check policy.toml`. The full format is in
 [docs/policy.md](docs/policy.md).
 

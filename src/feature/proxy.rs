@@ -48,10 +48,22 @@ pub trait Proxy {
     ) -> impl Future<Output = Result<Self::Handle, ProxyError>> + Send;
 }
 
+/// Swaps the policy of a running proxy. Apart from the handle, so that it can work while the
+/// handle is waited on.
+pub trait Reload: Send + Sync {
+    /// Gives the proxy a policy, and the injector for its inject rules, to use from now on. A
+    /// proxy that cannot take them goes on with the old ones.
+    fn apply(&self, policy: &CompiledPolicy, injector: Arc<Injector>) -> Result<(), ProxyError>;
+}
+
 /// A running proxy. Dropping the handle kills it.
 pub trait ProxyHandle: Send {
+    type Reloader: Reload + 'static;
+
     /// Where the proxy is listening.
     fn listen_addr(&self) -> SocketAddr;
+
+    fn reloader(&self) -> Self::Reloader;
 
     /// The public certificate that clients of the proxy have to trust.
     fn ca_cert_path(&self) -> &Path;

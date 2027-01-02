@@ -35,6 +35,8 @@ HEADER_VALUE = re.compile(r"[ -~]+")
 ECHO_METHODS = {"CONNECT", "TRACE", "TRACK"}
 # sour gives a command 30 seconds, and the rest is for the socket.
 SECRET_TIMEOUT = 40
+# How often the compiled policy is looked at, for a new one from sour.
+RELOAD_INTERVAL = 0.5
 
 
 # The version of `PRAGMA user_version` that this addon writes. See migrations/.
@@ -340,6 +342,15 @@ class Policy:
         return next(filter(None, refusals), None)
 
 
+def file_stamp(path):
+    """Changes whenever the file is replaced or rewritten. sour renames a new file into place."""
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return None
+    return stat.st_ino, stat.st_mtime_ns, stat.st_size
+
+
 class SecretUnavailable(Exception):
     """A value cannot be had. The message is safe to log: it never holds a value."""
 
@@ -469,7 +480,11 @@ class SourPolicy:
         self.db = None
         self.tunnels = {}  # Client connection id -> the destination its CONNECT was allowed.
         self.recorded = set()  # Clients whose tunnel was accepted only to see what it requests.
-        self.secrets = None  # Where the values to inject come from, when there are any.
+        self.secrets = None  # Where the values to inject come from, if sour serves them.
+        self.policy_file = None  # The compiled policy that sour rewrites when the policy changes.
+        self.policy_sha = None  # Of the bytes that `self.policy` was made from.
+        self.policy_stamp = None  # What the file looked like when it was last read.
+        self.watcher = None
 
     def load(self, loader):
         loader.add_option("sour_policy", str, "", "Path of the compiled policy.")
@@ -502,18 +517,57 @@ class SourPolicy:
         ]
         if weakened or list(options.mode) != ["regular"]:
             raise ValueError(f"unsafe proxy options: {weakened or options.mode}")
-        with open(options.sour_policy, "rb") as file:
+        self.policy_file = options.sour_policy
+        self.policy_stamp = file_stamp(self.policy_file)
+        with open(self.policy_file, "rb") as file:
             data = file.read()
         self.policy = Policy(data)
-        if self.policy.injections:
-            if not options.sour_secrets:
-                raise ValueError("the policy injects headers but there is nowhere to ask for them")
+        self.policy_sha = hashlib.sha256(data).hexdigest()
+        if options.sour_secrets:
             self.secrets = SecretClient(options.sour_secrets)
+        elif self.policy.injections:
+            raise ValueError("the policy injects headers but there is nowhere to ask for them")
         self.guard_resolver(asyncio.get_running_loop())
         addresses = ctx.master.addons.get("proxyserver").listen_addrs()
         if not addresses or not all(ipaddress.ip_address(a[0]).is_loopback for a in addresses):
             raise ValueError("the proxy is not listening on loopback only")
-        self.log("ready", policy_sha256=hashlib.sha256(data).hexdigest(), port=addresses[0][1])
+        self.log("ready", policy_sha256=self.policy_sha, port=addresses[0][1])
+        self.watcher = asyncio.get_running_loop().create_task(self.watch_policy())
+
+    async def watch_policy(self):
+        """Loads a new compiled policy when sour writes one. It never ends, and nothing that goes
+        wrong here may end it or change the policy in force."""
+        while True:
+            await asyncio.sleep(RELOAD_INTERVAL)
+            try:
+                self.reload_policy()
+            except Exception:  # Not even the log can be written: the policy stays.
+                pass
+
+    def reload_policy(self):
+        """Swaps in the policy in the file, if it changed and is valid. Otherwise the old one stays
+        in force, and the failure is logged. The new one is built in full before it replaces the old
+        one, so no request sees a half-loaded policy."""
+        stamp = file_stamp(self.policy_file)
+        if stamp == self.policy_stamp:
+            return
+        self.policy_stamp = stamp
+        try:
+            with open(self.policy_file, "rb") as file:
+                data = file.read()
+            sha = hashlib.sha256(data).hexdigest()
+            if sha == self.policy_sha:
+                return
+            policy = Policy(data)
+            if policy.injections and self.secrets is None:
+                raise ValueError("the policy injects headers but there is nowhere to ask for them")
+        except Exception as error:
+            # Only what this addon wrote, or the type: a message can quote the file.
+            reason = str(error) if isinstance(error, ValueError) else type(error).__name__
+            self.log("policy_reload_failed", reason=reason[:200])
+            return
+        old, self.policy, self.policy_sha = self.policy_sha, policy, sha
+        self.log("policy_reload", policy_sha256=sha, reason=f"{old[:12]} -> {sha[:12]}")
 
     def guard_resolver(self, loop):
         """Checks addresses at the moment they are looked up for a connection, so that a name
@@ -550,8 +604,12 @@ class SourPolicy:
             return
         if event == "ready":
             self.db.policy_loaded(fields["policy_sha256"])
-        else:
-            self.db.record(time, event, fields)
+            return
+        if event == "policy_reload":
+            # The run's row holds the policy in force, and this row says what replaced what.
+            fields = dict(fields)
+            self.db.policy_loaded(fields.pop("policy_sha256"))
+        self.db.record(time, event, fields)
 
     def log_flow(self, event, flow, **fields):
         request = flow.request

@@ -15,7 +15,7 @@ One row for each `sour run` and each image build.
 | `image` | The image the run cloned, or the image being built. |
 | `saved_to` | The image written by `--save` or `--save-as`, if saving succeeded. |
 | `policy` | The policy file, or for a build its definition file. |
-| `policy_sha256` | The hash of the compiled policy that the proxy loaded. Null if it never did. |
+| `policy_sha256` | The hash of the compiled policy that the proxy is using: the one it loaded, or the latest reload. Null if it never loaded one. |
 | `started_at`, `ended_at` | UTC, ISO 8601. `ended_at` is null while the run is going, and for a run that was killed. |
 
 ## `requests`
@@ -29,6 +29,8 @@ One row per decision. `run_id` refers to `runs`.
 | `deny` | `host`, `port`, `reason` | An outbound connection was refused. |
 | `tls_failed` | `host`, `port`, `sni` | A client would not complete TLS with the proxy. |
 | `blocked_protocol` | `host`, `port`, `reason` | Traffic that is not HTTP was refused. |
+| `policy_reload` | `reason` | The proxy took a changed policy during the run. `reason` is `<old> -> <new>`, the first 12 characters of each `policy_sha256`. |
+| `policy_reload_failed` | `reason` | A changed policy was refused, and the previous one stays in force. `reason` says why. It holds no secret. |
 | `error` | `reason` | The addon failed, or could not get a value to inject (`cannot inject <header> for <host>: ...`). Whatever it was handling is blocked. |
 
 Columns that do not apply are null. `ts` is UTC, ISO 8601. Indexes cover `host`, `path` and `run_id`.

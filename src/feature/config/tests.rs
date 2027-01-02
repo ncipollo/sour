@@ -413,3 +413,28 @@ fn a_config_is_looked_for_in_the_working_directory_only_when_none_is_named() {
         "{error}"
     );
 }
+
+#[test]
+fn the_files_of_the_policy_are_the_config_its_file_and_its_includes() {
+    let (folder, config) = config(
+        "version = 1\n[policy]\nfile = 'policy.toml'\n",
+        &[
+            ("policy.toml", "version = 1\ninclude = ['part.toml']\n"),
+            ("part.toml", "version = 1\n"),
+        ],
+    );
+    let mut expected: Vec<PathBuf> = ["sour.toml", "policy.toml", "part.toml"]
+        .iter()
+        .map(|name| folder.path().join(name))
+        .collect();
+    let mut files = config.policy_files();
+    files.sort();
+    expected.sort();
+    assert_eq!(files, expected);
+}
+
+#[test]
+fn a_config_without_a_policy_section_has_only_itself() {
+    let (folder, config) = config("version = 1\n", &[]);
+    assert_eq!(config.policy_files(), [folder.path().join("sour.toml")]);
+}

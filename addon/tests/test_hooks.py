@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import ipaddress
 import json
 import sqlite3
@@ -10,7 +11,15 @@ import pytest
 from mitmproxy.test import tflow
 
 from conftest import RUN_ID, compiled, new_db, read_requests
-from sour_policy import BlockedAddress, Policy, RequestDb, SecretClient, SecretUnavailable, SourPolicy
+from sour_policy import (
+    BlockedAddress,
+    Policy,
+    RequestDb,
+    SecretClient,
+    SecretUnavailable,
+    SourPolicy,
+    file_stamp,
+)
 
 
 @pytest.fixture
@@ -554,3 +563,143 @@ def test_the_tunnel_is_forgotten_when_the_client_leaves(addon):
     tunnel = run(addon.http_connect, connect("unlisted.test"))
     addon.client_disconnected(tunnel.client_conn)
     assert not addon.recorded and not addon.tunnels
+
+
+# Reloading the policy.
+
+
+def reloading(addon, tmp_path, data):
+    """An addon whose policy came from a file in `tmp_path`."""
+    path = tmp_path / "policy.compiled.json"
+    path.write_bytes(data)
+    addon.policy = Policy(data)
+    addon.policy_file = str(path)
+    addon.policy_sha = hashlib.sha256(data).hexdigest()
+    addon.policy_stamp = file_stamp(addon.policy_file)
+    return path
+
+
+def replace(path, data):
+    """Like sour: written aside and renamed into place."""
+    aside = path.with_name(path.name + ".tmp")
+    aside.write_bytes(data)
+    aside.replace(path)
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+OLD = compiled(("ip", "203.0.113.7", [443]))
+NEW = compiled(("ip", "203.0.113.8", [443]))
+
+
+def test_a_new_policy_replaces_the_old_and_is_logged(addon, tmp_path):
+    path = reloading(addon, tmp_path, OLD)
+    replace(path, NEW)
+    addon.reload_policy()
+    assert addon.policy.match("203.0.113.8", 443) is not None
+    assert addon.policy.match("203.0.113.7", 443) is None
+    assert addon.policy_sha == sha(NEW)
+    [event] = events(addon)
+    assert event == {"event": "policy_reload", "reason": f"{sha(OLD)[:12]} -> {sha(NEW)[:12]}"}
+    row = addon.db.connection.execute("SELECT policy_sha256 FROM runs").fetchone()
+    assert row[0] == sha(NEW)
+
+
+def test_requests_after_a_reload_are_decided_by_the_new_policy(addon, tmp_path):
+    path = reloading(addon, tmp_path, OLD)
+    assert run(addon.requestheaders, request_to("203.0.113.7", 443)).response is None
+    replace(path, NEW)
+    addon.reload_policy()
+    assert run(addon.requestheaders, request_to("203.0.113.7", 443)).response.status_code == 403
+    assert run(addon.requestheaders, request_to("203.0.113.8", 443)).response is None
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"",
+        b"not json",
+        b'{"version": 2, "allow": [], "deny": [], "inject": []}',
+        b'{"version": 1, "allow": [], "deny": [], "inject": [], "extra": 1}',
+        b'{"version": 1, "allow": [{"match": "bogus"}], "deny": [], "inject": []}',
+        b"\xff\xfe",
+    ],
+)
+def test_a_bad_file_leaves_the_old_policy_in_force(addon, tmp_path, data):
+    path = reloading(addon, tmp_path, OLD)
+    replace(path, data)
+    addon.reload_policy()
+    assert addon.policy.match("203.0.113.7", 443) is not None
+    assert addon.policy_sha == sha(OLD)
+    [event] = events(addon)
+    assert event["event"] == "policy_reload_failed"
+    assert run(addon.requestheaders, request_to("203.0.113.7", 443)).response is None
+
+
+def test_a_file_that_is_gone_leaves_the_old_policy(addon, tmp_path):
+    path = reloading(addon, tmp_path, OLD)
+    path.unlink()
+    addon.reload_policy()
+    assert addon.policy_sha == sha(OLD)
+    assert addon.policy.match("203.0.113.7", 443) is not None
+
+
+def test_a_bad_file_is_reported_once_and_a_good_one_after_it_is_loaded(addon, tmp_path):
+    path = reloading(addon, tmp_path, OLD)
+    replace(path, b"not json")
+    addon.reload_policy()
+    addon.reload_policy()
+    assert [e["event"] for e in events(addon)] == ["policy_reload_failed"]
+    replace(path, NEW)
+    addon.reload_policy()
+    assert [e["event"] for e in events(addon)] == ["policy_reload_failed", "policy_reload"]
+
+
+def test_the_same_policy_again_is_not_a_reload(addon, tmp_path):
+    path = reloading(addon, tmp_path, OLD)
+    replace(path, OLD)
+    addon.reload_policy()
+    addon.reload_policy()
+    assert events(addon) == []
+
+
+INJECTING = compiled(("ip", "203.0.113.7", [443]), inject=[("203.0.113.7", "X-Key")])
+
+
+def test_new_inject_rules_need_a_way_to_ask_for_their_values(addon, tmp_path):
+    path = reloading(addon, tmp_path, OLD)
+    assert addon.secrets is None
+    replace(path, INJECTING)
+    addon.reload_policy()
+    assert addon.policy_sha == sha(OLD)
+    assert events(addon)[0]["event"] == "policy_reload_failed"
+
+
+def test_new_inject_rules_are_used_after_a_reload(addon, tmp_path):
+    path = reloading(addon, tmp_path, OLD)
+    addon.secrets = FakeSecrets({("203.0.113.7", "X-Key"): "hunter2"})
+    replace(path, INJECTING)
+    addon.reload_policy()
+    flow = secure_request()
+    run(addon.requestheaders, flow)
+    assert flow.request.headers["x-key"] == "hunter2"
+    assert "hunter2" not in everything_logged(addon)
+
+
+def test_the_policy_watcher_survives_errors(addon, tmp_path):
+    path = reloading(addon, tmp_path, OLD)
+    addon.db.connection.close()  # Logging now fails.
+    replace(path, b"not json")
+
+    async def watch():
+        with mock.patch("sour_policy.RELOAD_INTERVAL", 0.01):
+            task = asyncio.ensure_future(addon.watch_policy())
+            await asyncio.sleep(0.1)
+            alive = not task.done()
+            task.cancel()
+            return alive
+
+    assert asyncio.run(watch())
+    assert addon.policy_sha == sha(OLD)

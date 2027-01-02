@@ -20,7 +20,9 @@ use crate::feature::run::RunError;
 use crate::feature::run::guest_env;
 use crate::feature::run::guest_volumes;
 use crate::feature::run::plan::Plan;
+use crate::feature::run::reload;
 use crate::feature::run::save;
+use crate::feature::secrets::Variables;
 use crate::feature::vm::{Disk, RunOptions, Vms};
 
 /// How long `tart run` gets to end after its VM was stopped.
@@ -38,11 +40,14 @@ const fn shutdown_limit(seconds: u64) -> Duration {
     }
 }
 
-pub(super) struct Session<'a, H, N, V> {
+pub(super) struct Session<'a, H: ProxyHandle, N, V> {
     vms: Vms<'a>,
     plan: &'a Plan,
     notify: &'a dyn Fn(&str),
+    variables: &'a Variables<'a>,
     proxy: Option<H>,
+    /// Swaps the policy of the proxy, once it runs.
+    reloader: Option<H::Reloader>,
     network: Option<N>,
     vm: Option<V>,
     /// Set before cloning, so a half-made clone is removed too.
@@ -56,12 +61,15 @@ impl<'a, H: ProxyHandle, N: Network, V: Vm> Session<'a, H, N, V> {
         runner: &'a dyn CommandRunner,
         plan: &'a Plan,
         notify: &'a dyn Fn(&str),
+        variables: &'a Variables<'a>,
     ) -> Self {
         Self {
             vms: Vms::new(runner),
             plan,
             notify,
+            variables,
             proxy: None,
+            reloader: None,
             network: None,
             vm: None,
             cloned: false,
@@ -93,13 +101,14 @@ impl<'a, H: ProxyHandle, N: Network, V: Vm> Session<'a, H, N, V> {
             .start(ProxyConfig {
                 listen: any_loopback_port(),
                 policy: self.plan.policy.clone(),
-                injector: self.plan.injector.clone(),
+                injector: Some(self.plan.injector.clone()),
                 status_path: self.plan.status_path(),
                 recording: Some(self.plan.recording()),
                 data_dir: self.plan.data_dir.clone(),
             })
             .await?;
         let listen = handle.listen_addr();
+        self.reloader = Some(handle.reloader());
         self.proxy = Some(handle);
         Ok(listen)
     }
@@ -125,9 +134,12 @@ impl<'a, H: ProxyHandle, N: Network, V: Vm> Session<'a, H, N, V> {
     }
 
     async fn wait<M: Machine>(&mut self, machine: &M) -> Result<(), RunError> {
-        let (Some(proxy), Some(network), Some(vm)) =
-            (&mut self.proxy, &mut self.network, &mut self.vm)
-        else {
+        let (Some(proxy), Some(network), Some(vm), Some(reloader)) = (
+            &mut self.proxy,
+            &mut self.network,
+            &mut self.vm,
+            &self.reloader,
+        ) else {
             return Ok(());
         };
         let log = self.plan.run_dir.join("tart.log");
@@ -138,6 +150,7 @@ impl<'a, H: ProxyHandle, N: Network, V: Vm> Session<'a, H, N, V> {
             status = proxy.wait_exit() => Err(RunError::ProxyDied(status)),
             reason = network.wait_failure() => Err(RunError::NetworkDied(reason)),
             error = set_up_guest(machine, self.plan, &self.answered, self.notify) => Err(error),
+            never = reload::follow(self.plan, reloader, self.variables, self.notify) => match never {},
         }
     }
 

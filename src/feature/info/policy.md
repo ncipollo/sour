@@ -212,5 +212,15 @@ host = "10.1.2.3"
 
 Tools often need more than one host, such as a download CDN. Start small, run, and read the `deny`
 lines in the log: `sour info logs`. The whole loop, with git and Anthropic examples, is in
-`sour info discover`. A running VM keeps the policy it started with, so edit the file
-and start a new run.
+`sour info discover`. A running VM follows edits to the policy file, so edit the file while the run is
+going (see below).
+
+## Changing the policy during a run
+
+`sour run` watches the policy file and the files it includes, and applies an edit within a few
+seconds without restarting the VM. A policy that does not load, compile or resolve its secrets is
+refused and the old one stays in force, so a bad edit never opens access. Each reload, and each
+refusal, is a row in the request log (`policy_reload`, `policy_reload_failed`: `sour info logs`) and
+a line on stderr. Requests on connections that are already open are decided by the new policy too.
+`[[inject]]` rules are resolved again. `[env]` and a repository the policy `extends` do not change
+until a new run.

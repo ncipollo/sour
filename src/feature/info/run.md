@@ -109,8 +109,10 @@ window or a failure leave the images unchanged and `sour` exits 1.
 
 `sour.err` ends with `sour: log kept at <path>`: see `sour info logs`.
 
-To change the policy, stop the run, edit the file and start again. The new VM starts fresh, so copy
-out anything you need first.
+Edits to the policy file, and to the files it includes, apply to the running VM within a few
+seconds, with no restart: `sour: reloaded the policy`. A policy that is invalid, or whose secrets
+cannot be read, is refused and the old one stays in force: `sour: did not reload the policy, ...`.
+See `sour info policy`. Changes to `[env]` and to a repository the policy extends need a new run.
 
 ## Problems
 

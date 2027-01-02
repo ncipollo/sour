@@ -8,6 +8,7 @@ mod error;
 mod guest_env;
 mod guest_volumes;
 mod plan;
+mod reload;
 mod save;
 mod session;
 mod signals;
@@ -119,7 +120,7 @@ async fn execute<P: Proxy, M: Machine>(
         () = signals.received() => Err(RunError::Interrupted),
         plan = Plan::prepare(env, request) => plan,
     }?;
-    let mut session = Session::new(env.runner, &plan, env.notify);
+    let mut session = Session::new(env.runner, &plan, env.notify, env.variables);
     // Losing this race drops the launch where it stands; what it created stays in the session.
     let outcome = tokio::select! {
         biased;

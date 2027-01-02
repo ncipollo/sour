@@ -91,7 +91,7 @@ fn reject_config_files(config_dir: &Path) -> Result<(), ProxyError> {
 }
 
 // Written aside and renamed, so a parallel run never reads half a file.
-fn replace_file(path: &Path, contents: &[u8]) -> Result<(), ProxyError> {
+pub(super) fn replace_file(path: &Path, contents: &[u8]) -> Result<(), ProxyError> {
     let temporary = path.with_extension(format!("{}.tmp", process::id()));
     let write = || -> io::Result<()> {
         OpenOptions::new()

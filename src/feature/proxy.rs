@@ -12,11 +12,12 @@ mod error;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub use error::ProxyError;
 
 use crate::feature::policy::CompiledPolicy;
-use crate::feature::secrets::Secret;
+use crate::feature::secrets::Injector;
 
 /// What a proxy needs in order to start.
 #[derive(Debug, Clone)]
@@ -24,9 +25,10 @@ pub struct ProxyConfig {
     /// A loopback address. Port 0 lets the operating system choose.
     pub listen: SocketAddr,
     pub policy: CompiledPolicy,
-    /// The header value for each entry of `policy.inject`, in order. A backend must not write
-    /// these to disk, logs or process arguments.
-    pub injected: Vec<Secret>,
+    /// Answers for the value of each entry of `policy.inject`, when a request needs it. A backend
+    /// must not write these to disk, logs or process arguments, and needs it if the policy has
+    /// any inject rules.
+    pub injector: Option<Arc<Injector>>,
     /// Where the proxy says it is ready. Its directory also receives the proxy's other files for
     /// this run.
     pub status_path: PathBuf,

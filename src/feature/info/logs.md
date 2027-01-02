@@ -53,7 +53,7 @@ The `event` column of `requests`:
 | `deny` | A request or connection was refused; see `reason`. |
 | `tls_failed` | A client would not accept the proxy's certificate. |
 | `blocked_protocol` | Traffic that is not HTTP was refused. |
-| `error` | The policy addon failed; whatever it was handling was blocked. |
+| `error` | The policy addon failed, or could not get a value to inject (`cannot inject <header> for <host>: ...`); whatever it was handling was blocked. |
 
 Columns include `ts`, `method`, `scheme`, `host`, `port`, `path`, `status`, `bytes` and `rule`, the
 policy host that matched. Bodies, headers and query strings are not logged.

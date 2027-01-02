@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-use tokio::process::{Child, ChildStdin, Command};
+use tokio::process::{Child, Command};
 use tokio::time;
 
 use crate::feature::proxy::ProxyError;
@@ -29,7 +29,6 @@ impl ProxyProcess {
         program: &Path,
         args: &[OsString],
         output: &Path,
-        takes_input: bool,
     ) -> Result<Self, ProxyError> {
         let stdout = OpenOptions::new()
             .append(true)
@@ -43,11 +42,7 @@ impl ProxyProcess {
         let mut command = Command::new(program);
         command
             .args(args)
-            .stdin(if takes_input {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
+            .stdin(Stdio::null())
             .stdout(stdout)
             .stderr(stderr)
             // Would write the TLS session keys of every connection to a file.
@@ -59,11 +54,6 @@ impl ProxyProcess {
         let child = command.spawn().map_err(ProxyError::Spawn)?;
         let group = child.id().map(|id| watch.guard(id));
         Ok(Self { group, child })
-    }
-
-    /// The pipe to the proxy's standard input, the first time it is asked for.
-    pub(super) fn take_input(&mut self) -> Option<ChildStdin> {
-        self.child.stdin.take()
     }
 
     /// Describes the exit if the process has ended.

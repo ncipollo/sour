@@ -29,7 +29,7 @@ One row per decision. `run_id` refers to `runs`.
 | `deny` | `host`, `port`, `reason` | An outbound connection was refused. |
 | `tls_failed` | `host`, `port`, `sni` | A client would not complete TLS with the proxy. |
 | `blocked_protocol` | `host`, `port`, `reason` | Traffic that is not HTTP was refused. |
-| `error` | `reason` | The addon failed. Whatever it was handling is blocked. |
+| `error` | `reason` | The addon failed, or could not get a value to inject (`cannot inject <header> for <host>: ...`). Whatever it was handling is blocked. |
 
 Columns that do not apply are null. `ts` is UTC, ISO 8601. Indexes cover `host`, `path` and `run_id`.
 

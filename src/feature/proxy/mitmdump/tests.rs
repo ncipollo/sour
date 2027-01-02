@@ -1,14 +1,18 @@
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::sync::Arc;
 
 use tempfile::TempDir;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
 
 use super::files::hex_sha256;
 use super::*;
-use crate::feature::policy::{CompiledInjection, CompiledPolicy};
-use crate::feature::secrets::Secret;
+use crate::feature::policy::{CompiledInjection, CompiledPolicy, compile, parse};
+use crate::feature::secrets::Injector;
 
 struct Fixture {
     dir: TempDir,
@@ -25,7 +29,7 @@ fn fixture() -> Fixture {
             deny: Vec::new(),
             inject: Vec::new(),
         },
-        injected: Vec::new(),
+        injector: None,
         status_path: dir.path().join("run/ready.jsonl"),
         recording: None,
         data_dir: dir.path().join("data"),
@@ -139,39 +143,68 @@ async fn stop_kills_the_children_of_the_proxy_too() {
     panic!("child {child} survived");
 }
 
+/// An injector with one rule, for `api.test`, which answers `Bearer hunter2`.
+async fn injector() -> Arc<Injector> {
+    let text = "version = 1\n[[allow]]\nhost = 'api.test'\n[[inject]]\nhost = 'api.test'\n\
+                header = 'Authorization'\nvalue = 'Bearer ${{env:KEY}}'\n";
+    let policy = parse(text).unwrap();
+    let compiled = compile(&policy).unwrap();
+    let variables = |_: &str| Some(OsString::from("hunter2"));
+    let injector = Injector::prepare(&policy.inject, &compiled.inject, &variables);
+    Arc::new(injector.await.unwrap())
+}
+
 #[tokio::test]
-async fn secrets_are_only_on_standard_input() {
+async fn secrets_are_only_served_on_a_private_socket() {
     let mut fixture = fixture();
-    fixture.config.injected = vec![Secret::new("Bearer hunter2".to_owned())];
-    let input = fixture.dir.path().join("input");
+    fixture.config.injector = Some(injector().await);
     let args = fixture.dir.path().join("args");
     let script = format!(
-        "cat > '{}'; printf '%s\\n' \"$@\" > '{}'; env >> '{}'; {}; exec sleep 60",
-        input.display(),
+        "printf '%s\\n' \"$@\" > '{}'; env >> '{}'; {}; exec sleep 60",
         args.display(),
         args.display(),
         fixture.report_ready()
     );
     let backend = fixture.stub(&script, LONG);
     let handle = fixture.start(&backend).await.unwrap();
-    assert_eq!(fs::read_to_string(input).unwrap(), r#"["Bearer hunter2"]"#);
-    assert!(!fs::read_to_string(args).unwrap().contains("hunter2"));
+    let args = fs::read_to_string(args).unwrap();
     let run_dir = fixture.config.status_path.parent().unwrap();
+    let socket = run_dir.join("secrets.sock");
+    assert!(args.contains(&format!("sour_secrets={}", socket.display())));
+    assert!(!args.contains("hunter2"));
+    assert_eq!(
+        fs::metadata(&socket).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+
+    let mut stream = UnixStream::connect(&socket).await.unwrap();
+    let request = "{\"host\":\"api.test\",\"header\":\"Authorization\"}\n";
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).await.unwrap();
+    assert_eq!(line, "{\"value\":\"Bearer hunter2\"}\n");
+
     for entry in fs::read_dir(run_dir).unwrap() {
-        let contents = fs::read(entry.unwrap().path()).unwrap();
-        assert!(!String::from_utf8_lossy(&contents).contains("hunter2"));
+        let path = entry.unwrap().path();
+        if path != socket {
+            let contents = fs::read(&path).unwrap();
+            assert!(!String::from_utf8_lossy(&contents).contains("hunter2"));
+        }
     }
     handle.stop().await;
 }
 
 #[tokio::test]
-async fn a_proxy_that_never_reads_its_input_still_times_out() {
+async fn the_socket_goes_when_the_proxy_does() {
     let mut fixture = fixture();
-    // Larger than a pipe buffer.
-    fixture.config.injected = vec![Secret::new("x".repeat(1 << 20))];
-    let backend = fixture.stub("exec sleep 60", Duration::from_secs(2));
-    let error = fixture.start(&backend).await.unwrap_err();
-    assert!(matches!(error, ProxyError::NotReady { .. }), "{error}");
+    fixture.config.injector = Some(injector().await);
+    let script = format!("{}; exec sleep 60", fixture.report_ready());
+    let backend = fixture.stub(&script, LONG);
+    let handle = fixture.start(&backend).await.unwrap();
+    let socket = fixture.config.status_path.with_file_name("secrets.sock");
+    assert!(socket.exists());
+    drop(handle);
+    assert!(!socket.exists());
 }
 
 #[tokio::test]
@@ -209,12 +242,12 @@ async fn refuses_a_config_file_and_a_public_address() {
 #[ignore = "needs mitmdump"]
 async fn real_mitmdump_reports_ready_with_the_embedded_addon() {
     let mut fixture = fixture();
-    // The addon refuses to start unless the value arrives on its standard input.
+    // The addon refuses to start unless it is told where to ask for the values.
     fixture.config.policy.inject = vec![CompiledInjection {
-        host: "example.com".to_owned(),
+        host: "api.test".to_owned(),
         header: "Authorization".to_owned(),
     }];
-    fixture.config.injected = vec![Secret::new("Bearer test".to_owned())];
+    fixture.config.injector = Some(injector().await);
     let mut handle = Mitmdump::default()
         .start(fixture.config.clone())
         .await

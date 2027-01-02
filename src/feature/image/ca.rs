@@ -31,7 +31,7 @@ async fn start_once(data_dir: PathBuf) -> Result<(), ImageError> {
             deny: Vec::new(),
             inject: Vec::new(),
         },
-        injected: Vec::new(),
+        injector: None,
         status_path: data_dir.join("ca-setup/ready.jsonl"),
         recording: None,
         data_dir,

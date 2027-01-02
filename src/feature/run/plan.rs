@@ -4,19 +4,20 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use tokio::task;
 
 use crate::feature::config::{Config, ConfigError, Input};
 use crate::feature::data_dir;
 use crate::feature::doctor::{self, Context};
-use crate::feature::policy::{self, CompiledPolicy, Loaded};
+use crate::feature::policy::{self, CompiledPolicy, Injection, Loaded};
 use crate::feature::proxy::Recording;
 use crate::feature::repo::{Checkout, Refresh};
 use crate::feature::request_log::{self, RequestLog, RunKind, RunRecord};
 use crate::feature::run::save::Save;
 use crate::feature::run::{Env, RunError, RunRequest};
-use crate::feature::secrets::{self, Secret};
+use crate::feature::secrets::{Injector, Variables};
 use crate::feature::storage;
 use crate::feature::vm::{Disk, Display, THROWAWAY_PREFIX, ThrowawayName, VmName, Vms};
 use crate::feature::volume::{VolumeMount, Volumes};
@@ -26,8 +27,8 @@ const ALLOWS_EVERY_HOST: &str =
 
 pub(super) struct Plan {
     pub policy: CompiledPolicy,
-    /// One value for each of the policy's inject rules.
-    pub injected: Vec<Secret>,
+    /// The value of each of the policy's inject rules, for when a request needs it.
+    pub injector: Option<Arc<Injector>>,
     /// The policy's `[env]` table.
     pub env: BTreeMap<String, String>,
     pub image: VmName,
@@ -82,7 +83,7 @@ impl Plan {
         let volumes = storage::volumes_dir(&data_dir)?;
         let disks = Volumes::new(env.runner, volumes).open(&request.volumes)?;
         // Before anything is created, so that a missing secret leaves nothing behind.
-        let injected = secrets::resolve(&source.inject, env.variables).await?;
+        let injector = injector(&source.inject, &policy, env.variables).await?;
         let vm = ThrowawayName::generate();
         let run_id = run_id(&vm);
         let run_dir = create_run_dir(&data_dir, &run_id)?;
@@ -98,7 +99,7 @@ impl Plan {
         record(&run_dir, checkout.as_ref())?;
         Ok(Self {
             policy,
-            injected,
+            injector,
             env: source.env,
             image,
             save,
@@ -129,6 +130,19 @@ impl Plan {
             run_id: self.run_id.clone(),
         }
     }
+}
+
+/// Reads the secrets once, so that a missing one stops the run. None if nothing is injected.
+async fn injector(
+    injections: &[Injection],
+    policy: &CompiledPolicy,
+    variables: &Variables<'_>,
+) -> Result<Option<Arc<Injector>>, RunError> {
+    if injections.is_empty() {
+        return Ok(None);
+    }
+    let injector = Injector::prepare(injections, &policy.inject, variables).await?;
+    Ok(Some(Arc::new(injector)))
 }
 
 /// Off the async threads, so that a slow fetch can still be interrupted.

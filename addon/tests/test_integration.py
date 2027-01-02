@@ -7,8 +7,10 @@ import shutil
 import socket
 import sqlite3
 import ssl
+import socketserver
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -106,6 +108,35 @@ def mitmdump_command(directory, policy, extra=()):
 SECRET = "hunter2-injected"
 
 
+class Secrets:
+    """Answers like sour does on its socket. Change `values`, or set `error`, between requests."""
+
+    def __init__(self, values):
+        self.values = dict(values)
+        self.error = None
+        self.asked = []
+        # A short path: a Unix socket's name is limited to about 100 bytes.
+        self.directory = tempfile.mkdtemp(prefix="sour-")
+        self.path = f"{self.directory}/s.sock"
+        secrets = self
+
+        class Handler(socketserver.StreamRequestHandler):
+            def handle(self):
+                request = json.loads(self.rfile.readline())
+                key = (request["host"], request["header"])
+                secrets.asked.append(key)
+                reply = {"error": secrets.error} if secrets.error else {"value": secrets.values[key]}
+                self.wfile.write(json.dumps(reply).encode() + b"\n")
+
+        self.server = socketserver.ThreadingUnixStreamServer(self.path, Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+        shutil.rmtree(self.directory, ignore_errors=True)
+
+
 @pytest.fixture
 def proxy(tmp_path, upstream_cert):
     yield from start_proxy(tmp_path, upstream_cert)
@@ -123,20 +154,22 @@ def start_proxy(tmp_path, upstream_cert, trusted=True, inject=()):
         inject=[("127.0.0.1", header) for header, _ in inject],
     )
     trust = ["--set", f"ssl_verify_upstream_trusted_ca={cert}"] if trusted else []
-    values = [value for _, value in inject]
-    yield from run_proxy(tmp_path, policy, trust, (plain, secure, hidden), values)
+    secrets = Secrets({("127.0.0.1", header): value for header, value in inject})
+    try:
+        yield from run_proxy(tmp_path, policy, trust, (plain, secure, hidden), secrets)
+    finally:
+        secrets.close()
 
 
-def run_proxy(tmp_path, policy, trust, upstream, values=()):
+def run_proxy(tmp_path, policy, trust, upstream, secrets=None):
     """A running proxy in front of the given servers."""
     output = tmp_path / "mitmdump.log"
+    asking = ["--set", f"sour_secrets={secrets.path}"] if secrets and secrets.values else []
     with output.open("wb") as captured:
         process = subprocess.Popen(
-            mitmdump_command(tmp_path, policy, trust),
-            stdin=subprocess.PIPE, stdout=captured, stderr=subprocess.STDOUT,
+            mitmdump_command(tmp_path, policy, [*trust, *asking]),
+            stdin=subprocess.DEVNULL, stdout=captured, stderr=subprocess.STDOUT,
         )
-    process.stdin.write(json.dumps(list(values)).encode())
-    process.stdin.close()
     log = tmp_path / "log.jsonl"
     deadline = time.monotonic() + 30
     while not (log.exists() and '"ready"' in log.read_text()):
@@ -147,6 +180,7 @@ def run_proxy(tmp_path, policy, trust, upstream, values=()):
         port = read_log(log)[0]["port"]
         ca = tmp_path / "conf" / "mitmproxy-ca-cert.pem"
         servers = upstream
+        asked = secrets
 
         def curl(self, url, *args, trust_proxy=True):
             command = ["curl", "-sS", "--max-time", "20", "--noproxy", "",
@@ -336,10 +370,33 @@ def test_nothing_is_sent_to_a_server_that_fails_verification(tmp_path, upstream_
     assert_not_written(tmp_path)
 
 
-@pytest.mark.parametrize("data", [b"", b"not json", b"[]", b'["a", "b"]'])
-def test_missing_or_wrong_values_stop_mitmdump(tmp_path, data):
+def test_a_fresh_value_is_asked_for_on_each_request(injecting):
+    _, secure, _ = injecting.servers
+    url = f"https://127.0.0.1:{secure.port}/"
+    injecting.curl(url)
+    injecting.asked.values[("127.0.0.1", "X-Api-Key")] = "refreshed"
+    injecting.curl(url)
+    assert [h.get_all("x-api-key") for h in secure.headers] == [[SECRET], ["refreshed"]]
+    assert injecting.asked.asked == [("127.0.0.1", "X-Api-Key")] * 2
+
+
+def test_a_request_without_its_value_never_reaches_the_server(injecting):
+    _, secure, _ = injecting.servers
+    injecting.asked.error = "cannot inject: the command for header X-Api-Key failed"
+    result = injecting.curl(
+        f"https://127.0.0.1:{secure.port}/", "-H", "X-Api-Key: placeholder"
+    )
+    assert result.stdout.endswith("403 200")
+    assert secure.requests == []
+    reasons = [e["reason"] for e in injecting.events() if e["event"] == "error"]
+    assert reasons == [
+        "cannot inject X-Api-Key for 127.0.0.1: cannot inject: the command for header X-Api-Key failed"
+    ]
+
+
+def test_a_proxy_told_nowhere_to_ask_stops(tmp_path):
     policy = compiled(("exact", "a.test", [443]), inject=[("a.test", "X-Key")])
     command = mitmdump_command(tmp_path, policy)
-    result = subprocess.run(command, input=data, capture_output=True, timeout=30)
+    result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
     assert result.returncode != 0
     assert '"ready"' not in (tmp_path / "log.jsonl").read_text()

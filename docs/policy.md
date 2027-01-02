@@ -345,10 +345,20 @@ A reference ends at the first `}}`, so a command cannot contain `}}`. A value
 without a reference is rejected, to keep keys out of policy files. The text and
 every referenced value must be printable ASCII on one line.
 
-References are resolved once, when a run starts, and are not refreshed: a token
-that expires during a run stays expired. If a variable is unset, a command fails
-or a value is empty, the run does not start. A command cannot read from the
-terminal through standard input; what it prints to standard error is shown.
+`env:` references are read once, when a run starts. `cmd:` references run when a
+request needs the value, so a token that is refreshed on your Mac reaches a
+running VM without a restart. To keep that cheap, requests that need the same
+command at the same time share one run, and its output (or its failure) is reused
+for 10 seconds. A command that takes longer than 30 seconds fails.
+
+Every command also runs once before the VM is created. If a variable is unset, a
+command fails or a value is empty, the run does not start. Later, a request whose
+command fails is blocked with a 403 (or closed, if the client is streaming the
+request), the header is never sent with a placeholder or an earlier value, and an
+`error` row in the request log says which header and host. `sour` prints the
+failure on the terminal too. A command cannot read from the terminal through
+standard input. What it prints to standard error is shown when it runs at the
+start, and dropped when it runs during the run.
 
 ### What the proxy does
 
@@ -404,10 +414,11 @@ replaces what they send.
 | `inject[].host` | The normalized name or address. |
 | `inject[].header` | The header name. |
 
-The compiled policy holds no values, references or commands. A backend receives
-the resolved values separately, one per `inject` entry in order. The `mitmdump`
-backend reads them as a JSON array on standard input, so they are never in a
-file, an argument list or an environment variable.
+The compiled policy holds no values, references or commands. A backend asks
+for a value when a request needs it, by the `host` and `header` of the `inject`
+entry. The `mitmdump` backend does so over a Unix socket in the run's folder
+(`secrets.sock`, readable only by you), one JSON line each way, so a value is
+never in a file, an argument list or an environment variable.
 
 `fixtures/policy/` holds test cases shared by every implementation: for each
 `<name>.toml`, the expected `<name>.compiled.json` and a `<name>.vectors.json`

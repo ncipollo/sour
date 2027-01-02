@@ -78,7 +78,7 @@ methods = ["GET", "HEAD"]   # read-only
 [[inject]]
 host = "api.github.com"
 header = "Authorization"
-value = "Bearer ${{cmd:gh auth token}}"   # runs on your Mac
+value = "Bearer ${{cmd:gh auth token}}"   # runs on your Mac, when a request needs it
 ```
 
 Check a policy with `sour policy check policy.toml`. The full format is in

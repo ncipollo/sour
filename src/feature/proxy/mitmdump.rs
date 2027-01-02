@@ -5,20 +5,21 @@
 
 mod args;
 mod files;
-mod input;
 mod locate;
 mod process;
 mod ready;
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::time;
 
 use crate::feature::data_dir;
 use crate::feature::proxy::{Proxy, ProxyConfig, ProxyError, ProxyHandle};
-use files::RunFiles;
+use crate::feature::secrets::{Injector, SecretServer};
+use files::{RunFiles, io_error};
 pub use locate::program;
 use process::ProxyProcess;
 use ready::ReadyLog;
@@ -51,16 +52,15 @@ impl Proxy for Mitmdump {
         let files = RunFiles::prepare(&config)?;
         let log = ReadyLog::open(&config.status_path, files.policy_hash.clone())?;
         let args = args::build(config.listen, &files);
-        let input = input::encode(&config.injected);
-        let mut process =
-            ProxyProcess::spawn(&self.program, &args, &files.output, input.is_some())?;
-        let port = self
-            .wait_until_ready(&mut process, input, log, &files)
-            .await?;
+        // Listening before the proxy starts, so that it can ask as soon as a request comes.
+        let secrets = serve_secrets(&files, config.injector)?;
+        let mut process = ProxyProcess::spawn(&self.program, &args, &files.output)?;
+        let port = self.wait_until_ready(&mut process, log, &files).await?;
         Ok(MitmdumpHandle {
             listen_addr: SocketAddr::new(config.listen.ip(), port),
             ca_certificate: data_dir::ca_certificate(&config.data_dir),
             process,
+            _secrets: secrets,
         })
     }
 }
@@ -69,15 +69,10 @@ impl Mitmdump {
     async fn wait_until_ready(
         &self,
         process: &mut ProxyProcess,
-        input: Option<Vec<u8>>,
         mut log: ReadyLog,
         files: &RunFiles,
     ) -> Result<u16, ProxyError> {
         let poll = async {
-            // Inside the timeout: a proxy that never reads would otherwise block the write.
-            if let (Some(bytes), Some(pipe)) = (input, process.take_input()) {
-                input::send(pipe, &bytes).await;
-            }
             loop {
                 // Checked first, so a proxy that reported ready and then died is not accepted.
                 if let Some(status) = process.exit_status() {
@@ -111,6 +106,8 @@ pub struct MitmdumpHandle {
     listen_addr: SocketAddr,
     ca_certificate: PathBuf,
     process: ProxyProcess,
+    /// Serves the proxy's questions for as long as it runs.
+    _secrets: Option<SecretServer>,
 }
 
 impl ProxyHandle for MitmdumpHandle {
@@ -129,6 +126,17 @@ impl ProxyHandle for MitmdumpHandle {
     async fn stop(mut self) {
         self.process.stop().await;
     }
+}
+
+fn serve_secrets(
+    files: &RunFiles,
+    injector: Option<Arc<Injector>>,
+) -> Result<Option<SecretServer>, ProxyError> {
+    let (Some(path), Some(injector)) = (&files.secrets, injector) else {
+        return Ok(None);
+    };
+    let server = SecretServer::bind(path, injector).map_err(|source| io_error(path, source))?;
+    Ok(Some(server))
 }
 
 /// The address to ask for when any loopback port will do.

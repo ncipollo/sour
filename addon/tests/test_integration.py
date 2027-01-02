@@ -400,3 +400,33 @@ def test_a_proxy_told_nowhere_to_ask_stops(tmp_path):
     result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
     assert result.returncode != 0
     assert '"ready"' not in (tmp_path / "log.jsonl").read_text()
+
+
+def rewrite(path, data):
+    """Like sour: written aside and renamed into place."""
+    aside = path.with_name(path.name + ".tmp")
+    aside.write_bytes(data)
+    aside.replace(path)
+
+
+def wait_for(condition):
+    deadline = time.monotonic() + 15
+    while not condition():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.1)
+
+
+def test_a_new_policy_applies_to_the_running_proxy(proxy, tmp_path):
+    plain, secure, _ = proxy.servers
+    url = f"http://127.0.0.1:{plain.port}/"
+    assert proxy.curl(url).stdout == "hello\n200 000"
+    path = tmp_path / "policy.json"
+    rewrite(path, b"not json")
+    wait_for(lambda: "policy_reload_failed" in [e["event"] for e in proxy.events()])
+    assert proxy.curl(url).stdout == "hello\n200 000"  # The old policy is in force.
+    rewrite(path, compiled(("ip", "127.0.0.1", [secure.port])))
+    wait_for(lambda: proxy.curl(url).stdout.endswith("403 000"))
+    assert [e["event"] for e in proxy.events()].count("policy_reload") == 1
+    assert proxy.curl(f"https://127.0.0.1:{secure.port}/").stdout == "hello\n200 200"
+    rewrite(path, compiled(("ip", "127.0.0.1", [plain.port, secure.port])))
+    wait_for(lambda: proxy.curl(url).stdout == "hello\n200 000")

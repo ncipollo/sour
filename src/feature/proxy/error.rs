@@ -9,12 +9,23 @@ use std::time::Duration;
 #[derive(Debug)]
 pub enum ProxyError {
     NotLoopback(IpAddr),
-    Io { path: PathBuf, source: io::Error },
+    Io {
+        path: PathBuf,
+        source: io::Error,
+    },
     Insecure(PathBuf),
     UnexpectedConfig(PathBuf),
     Spawn(io::Error),
-    Exited { status: String, output: PathBuf },
-    NotReady { timeout: Duration, output: PathBuf },
+    Exited {
+        status: String,
+        output: PathBuf,
+    },
+    NotReady {
+        timeout: Duration,
+        output: PathBuf,
+    },
+    /// The proxy cannot take the new policy.
+    Reload(String),
 }
 
 impl fmt::Display for ProxyError {
@@ -45,6 +56,7 @@ impl fmt::Display for ProxyError {
                 }
                 Ok(())
             }
+            Self::Reload(reason) => write!(f, "the proxy cannot take the new policy: {reason}"),
             Self::NotReady { timeout, output } => write!(
                 f,
                 "the proxy did not load the policy within {}s; see {output:?}",

@@ -10,7 +10,7 @@ use tokio::sync::watch;
 use crate::feature::command::{CommandError, CommandOutput, CommandRunner};
 use crate::feature::machine::{Machine, Network, Vm};
 use crate::feature::network::NetworkError;
-use crate::feature::proxy::fake::{FakeHandle, FakeProxy};
+use crate::feature::proxy::fake::{FakeHandle, FakeProxy, FakeReloader, Reloaded};
 use crate::feature::proxy::{Proxy, ProxyConfig, ProxyError, ProxyHandle};
 use crate::feature::run::save::GUEST_STOPPED;
 use crate::feature::secrets::Injector;
@@ -165,6 +165,11 @@ impl TestProxy {
         self.injector.lock().unwrap().clone()
     }
 
+    /// Every reload the proxy took.
+    pub(super) fn reloads(&self) -> Vec<Reloaded> {
+        self.inner.reloads()
+    }
+
     pub(super) fn crash(&self) {
         self.inner.crash();
     }
@@ -190,6 +195,12 @@ impl Proxy for &TestProxy {
 }
 
 impl ProxyHandle for TestHandle {
+    type Reloader = FakeReloader;
+
+    fn reloader(&self) -> FakeReloader {
+        self.inner.reloader()
+    }
+
     fn listen_addr(&self) -> SocketAddr {
         self.inner.listen_addr()
     }

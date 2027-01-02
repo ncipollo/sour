@@ -115,6 +115,28 @@ example through an injected token, can widen the policy of later runs.
 `sour run` prints the repository and commit it used and writes them to `extends.txt` in the run
 folder.
 
+## Changing the policy during a run
+
+`sour run` watches the policy file and the files it includes (for a config, the config, the
+policy file it names and what that includes). When their contents change it loads, compiles and
+checks the policy again, runs any new `cmd:` references, and swaps it into the running proxy. The
+VM is not restarted, so you can tighten or loosen access without losing the session. A few seconds
+after the save, the next request is decided by the new policy.
+
+- A policy that does not load, compile or resolve its secrets is refused. The one in force stays,
+  so an edit never opens access by failing. `sour` prints `sour: did not reload the policy, ...`
+  and records a `policy_reload_failed` row. Fix the file and save again.
+- Each successful reload is a `policy_reload` row in the [request log](log.md), with the old and new
+  hash, and the run's `policy_sha256` becomes the new one. `sour` prints `sour: reloaded the policy`.
+  Saving a file without changing it does nothing.
+- Connections that are already open stay open, but every request on them is decided by the new
+  policy. A stream that a new policy would not allow goes on until it ends.
+- `[[inject]]` rules are resolved again on a reload, so a changed rule or a new one works at once.
+  If a command fails, the reload is refused.
+- `[env]` is set in the guest once, when the run starts. A change is reported and otherwise ignored.
+- A repository the policy `extends` changes only when fetched (`--refresh`), so it is not watched;
+  a reload uses the copy cached at the start.
+
 ## Matching rules
 
 A destination is a host and a port. It is allowed when some `allow` rule lists the

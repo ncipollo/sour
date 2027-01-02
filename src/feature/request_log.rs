@@ -137,6 +137,27 @@ impl RequestLog {
             .map_err(|error| RequestLogError::new(&self.path, error))
     }
 
+    /// Adds a row for something the run did that is not a request, such as a policy reload that
+    /// failed.
+    pub async fn record_event(
+        &self,
+        run_id: &str,
+        event: &str,
+        reason: &str,
+    ) -> Result<(), RequestLogError> {
+        sqlx::query(
+            "INSERT INTO requests (run_id, ts, event, reason)
+             VALUES (?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?, ?)",
+        )
+        .bind(run_id)
+        .bind(event)
+        .bind(reason)
+        .execute(&self.pool)
+        .await
+        .map(drop)
+        .map_err(|error| RequestLogError::new(&self.path, error))
+    }
+
     /// Sets the end time. A run that is killed never gets here, and keeps a null `ended_at`.
     pub async fn end_run(&self, run_id: &str) -> Result<(), RequestLogError> {
         sqlx::query(

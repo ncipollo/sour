@@ -34,8 +34,8 @@ sour logs summary --outcome denied --since 2026-12-30
 sour policy check policy.toml --host github.com --method GET --path /ncipollo/sour.git/info/refs
 ```
 
-6. Start a new run: a running VM keeps the policy it started with. Repeat until nothing the task
-   needs is refused.
+6. Save the file: a running VM applies the edit within a few seconds (`sour: reloaded the policy`), or
+   keeps the old policy and says why. Repeat until nothing the task needs is refused.
 
 ## From a request to a rule
 

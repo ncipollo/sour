@@ -5,7 +5,7 @@ mod injector;
 mod server;
 
 pub use injector::Injector;
-pub use server::SecretServer;
+pub use server::{Injectors, SecretServer};
 
 use std::error::Error;
 use std::ffi::OsString;

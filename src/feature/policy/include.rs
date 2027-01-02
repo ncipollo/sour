@@ -39,6 +39,18 @@ pub(super) fn merge(mut top: Policy, path: &Path, resolve: Resolve) -> Result<Po
     Ok(top)
 }
 
+/// The files that the policy file at `path` includes, if it can be read. A file that cannot be
+/// read or parsed names none.
+pub fn included_files(path: &Path) -> Vec<PathBuf> {
+    let folder = path.parent().unwrap_or(Path::new(""));
+    let names = read(path).map(|policy| policy.include);
+    names
+        .unwrap_or_default()
+        .iter()
+        .map(|name| folder.join(name))
+        .collect()
+}
+
 fn read_included(file: &Path) -> Result<Policy, PolicyError> {
     let mut part = read(file).map_err(|error| match error {
         // Already names the file.
@@ -145,6 +157,23 @@ mod tests {
         .unwrap();
         assert_eq!(compile(&split).unwrap(), compile(&single).unwrap());
         assert_eq!(split.env, single.env);
+    }
+
+    #[test]
+    fn the_files_a_policy_includes_are_found_beside_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let top = folder.path().join("top.toml");
+        fs::write(&top, "version = 1\ninclude = ['a.toml', 'sub/b.toml']\n").unwrap();
+        assert_eq!(
+            included_files(&top),
+            [
+                folder.path().join("a.toml"),
+                folder.path().join("sub/b.toml")
+            ]
+        );
+        fs::write(&top, "version = 1\n[[allow]\n").unwrap();
+        assert!(included_files(&top).is_empty());
+        assert!(included_files(&folder.path().join("gone.toml")).is_empty());
     }
 
     #[test]

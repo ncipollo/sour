@@ -24,6 +24,7 @@ pub use compile::{CompiledPolicy, CompiledRule, MatchKind, compile};
 pub use error::{EnvError, InjectError, PolicyError, RuleError};
 pub(crate) use extend::override_rules;
 pub use extend::{Loaded, extend, load_extended};
+pub use include::included_files;
 pub use inject::CompiledInjection;
 pub use inline::{from_table, layer};
 pub use load::{load, parse};

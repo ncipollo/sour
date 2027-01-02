@@ -2,14 +2,25 @@
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use tokio::sync::watch;
 
-use crate::feature::proxy::{Proxy, ProxyConfig, ProxyError, ProxyHandle};
+use crate::feature::policy::CompiledPolicy;
+use crate::feature::proxy::{Proxy, ProxyConfig, ProxyError, ProxyHandle, Reload};
+use crate::feature::secrets::Injector;
+
+/// What a reload gave the proxy.
+#[derive(Debug, Clone)]
+pub(crate) struct Reloaded {
+    pub policy: CompiledPolicy,
+    pub injector: Arc<Injector>,
+}
 
 pub(crate) struct FakeProxy {
     fails_to_start: bool,
     exit: watch::Sender<bool>,
+    reloads: Arc<Mutex<Vec<Reloaded>>>,
 }
 
 impl FakeProxy {
@@ -17,7 +28,13 @@ impl FakeProxy {
         Self {
             fails_to_start: false,
             exit: watch::Sender::new(false),
+            reloads: Arc::default(),
         }
+    }
+
+    /// Every reload, oldest first.
+    pub(crate) fn reloads(&self) -> Vec<Reloaded> {
+        self.reloads.lock().unwrap().clone()
     }
 
     pub(crate) fn failing() -> Self {
@@ -33,7 +50,23 @@ impl FakeProxy {
     }
 }
 
+pub(crate) struct FakeReloader {
+    reloads: Arc<Mutex<Vec<Reloaded>>>,
+}
+
+impl Reload for FakeReloader {
+    fn apply(&self, policy: &CompiledPolicy, injector: Arc<Injector>) -> Result<(), ProxyError> {
+        let policy = policy.clone();
+        self.reloads
+            .lock()
+            .unwrap()
+            .push(Reloaded { policy, injector });
+        Ok(())
+    }
+}
+
 pub(crate) struct FakeHandle {
+    reloads: Arc<Mutex<Vec<Reloaded>>>,
     exit: watch::Receiver<bool>,
     ca_certificate: PathBuf,
 }
@@ -46,6 +79,7 @@ impl Proxy for FakeProxy {
             return Err(ProxyError::NotLoopback(config.listen.ip()));
         }
         Ok(FakeHandle {
+            reloads: Arc::clone(&self.reloads),
             exit: self.exit.subscribe(),
             ca_certificate: config.data_dir.join("ca.pem"),
         })
@@ -53,6 +87,14 @@ impl Proxy for FakeProxy {
 }
 
 impl ProxyHandle for FakeHandle {
+    type Reloader = FakeReloader;
+
+    fn reloader(&self) -> FakeReloader {
+        FakeReloader {
+            reloads: Arc::clone(&self.reloads),
+        }
+    }
+
     fn listen_addr(&self) -> SocketAddr {
         SocketAddr::from(([127, 0, 0, 1], 8080))
     }

@@ -11,7 +11,7 @@ use tokio::net::UnixStream;
 
 use super::files::hex_sha256;
 use super::*;
-use crate::feature::policy::{CompiledInjection, CompiledPolicy, compile, parse};
+use crate::feature::policy::{CompiledInjection, CompiledPolicy, CompiledRule, compile, parse};
 use crate::feature::secrets::Injector;
 
 struct Fixture {
@@ -145,13 +145,36 @@ async fn stop_kills_the_children_of_the_proxy_too() {
 
 /// An injector with one rule, for `api.test`, which answers `Bearer hunter2`.
 async fn injector() -> Arc<Injector> {
-    let text = "version = 1\n[[allow]]\nhost = 'api.test'\n[[inject]]\nhost = 'api.test'\n\
-                header = 'Authorization'\nvalue = 'Bearer ${{env:KEY}}'\n";
-    let policy = parse(text).unwrap();
+    Arc::new(injector_for("Bearer ${{env:KEY}}").await)
+}
+
+async fn injector_for(value: &str) -> Injector {
+    let text = format!(
+        "version = 1\n[[allow]]\nhost = 'api.test'\n[[inject]]\nhost = 'api.test'\n\
+         header = 'Authorization'\nvalue = '{value}'\n"
+    );
+    let policy = parse(&text).unwrap();
     let compiled = compile(&policy).unwrap();
     let variables = |_: &str| Some(OsString::from("hunter2"));
-    let injector = Injector::prepare(&policy.inject, &compiled.inject, &variables);
-    Arc::new(injector.await.unwrap())
+    Injector::prepare(&policy.inject, &compiled.inject, &variables)
+        .await
+        .unwrap()
+}
+
+/// A rule that allows every port of `host`.
+fn rule(host: &str) -> CompiledRule {
+    let text = format!("version = 1\n[[allow]]\nhost = '{host}'\n");
+    compile(&parse(&text).unwrap()).unwrap().allow.remove(0)
+}
+
+/// The reply to asking for the value of the rule of `injector()`.
+async fn ask(socket: &Path) -> String {
+    let mut stream = UnixStream::connect(socket).await.unwrap();
+    let request = "{\"host\":\"api.test\",\"header\":\"Authorization\"}\n";
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).await.unwrap();
+    line
 }
 
 #[tokio::test]
@@ -177,12 +200,7 @@ async fn secrets_are_only_served_on_a_private_socket() {
         0o600
     );
 
-    let mut stream = UnixStream::connect(&socket).await.unwrap();
-    let request = "{\"host\":\"api.test\",\"header\":\"Authorization\"}\n";
-    stream.write_all(request.as_bytes()).await.unwrap();
-    let mut line = String::new();
-    BufReader::new(stream).read_line(&mut line).await.unwrap();
-    assert_eq!(line, "{\"value\":\"Bearer hunter2\"}\n");
+    assert_eq!(ask(&socket).await, "{\"value\":\"Bearer hunter2\"}\n");
 
     for entry in fs::read_dir(run_dir).unwrap() {
         let path = entry.unwrap().path();
@@ -191,6 +209,54 @@ async fn secrets_are_only_served_on_a_private_socket() {
             assert!(!String::from_utf8_lossy(&contents).contains("hunter2"));
         }
     }
+    handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_reload_rewrites_the_policy_and_swaps_the_values() {
+    let mut fixture = fixture();
+    fixture.config.injector = Some(injector().await);
+    let script = format!("{}; exec sleep 60", fixture.report_ready());
+    let backend = fixture.stub(&script, LONG);
+    let handle = fixture.start(&backend).await.unwrap();
+    let reloader = handle.reloader();
+
+    let mut policy = fixture.config.policy.clone();
+    policy.allow = vec![rule("b.test")];
+    let injector = Arc::new(injector_for("Bearer ${{env:KEY}}-2").await);
+    reloader.apply(&policy, injector).unwrap();
+
+    let file = fixture
+        .config
+        .status_path
+        .with_file_name("policy.compiled.json");
+    let written: CompiledPolicy = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(written, policy);
+    assert_eq!(
+        fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let socket = fixture.config.status_path.with_file_name("secrets.sock");
+    assert_eq!(ask(&socket).await, "{\"value\":\"Bearer hunter2-2\"}\n");
+    handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_reload_that_needs_values_without_a_way_to_ask_is_refused() {
+    let fixture = fixture();
+    let script = format!("{}; exec sleep 60", fixture.report_ready());
+    let backend = fixture.stub(&script, LONG);
+    let handle = fixture.start(&backend).await.unwrap();
+    let mut policy = fixture.config.policy.clone();
+    policy.inject = vec![CompiledInjection {
+        host: "api.test".to_owned(),
+        header: "Authorization".to_owned(),
+    }];
+    let error = handle
+        .reloader()
+        .apply(&policy, injector().await)
+        .unwrap_err();
+    assert!(matches!(error, ProxyError::Reload(_)), "{error}");
     handle.stop().await;
 }
 

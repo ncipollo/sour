@@ -175,6 +175,23 @@ impl Config {
         policy::extend(local, base, data_dir, refresh).map(Some)
     }
 
+    /// The files on this machine that [`policy`] reads: this config, the policy file its section
+    /// names, and what that includes. Nothing from a repository, which changes only on a refresh.
+    ///
+    /// [`policy`]: Config::policy
+    pub fn policy_files(&self) -> Vec<PathBuf> {
+        let mut files = vec![self.path.clone()];
+        let Some(section) = &self.policy else {
+            return files;
+        };
+        if let Some(file) = section.file() {
+            let file = self.folder().join(file);
+            files.extend(policy::included_files(&file));
+            files.push(file);
+        }
+        files
+    }
+
     /// What the `policy` section says, with no repository applied.
     fn local_policy(&self) -> Result<Policy, PolicyError> {
         let Some(section) = &self.policy else {

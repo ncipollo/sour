@@ -17,9 +17,10 @@ use std::time::Duration;
 use tokio::time;
 
 use crate::feature::data_dir;
-use crate::feature::proxy::{Proxy, ProxyConfig, ProxyError, ProxyHandle};
-use crate::feature::secrets::{Injector, SecretServer};
-use files::{RunFiles, io_error};
+use crate::feature::policy::CompiledPolicy;
+use crate::feature::proxy::{Proxy, ProxyConfig, ProxyError, ProxyHandle, Reload};
+use crate::feature::secrets::{Injector, Injectors, SecretServer};
+use files::{RunFiles, io_error, replace_file};
 pub use locate::program;
 use process::ProxyProcess;
 use ready::ReadyLog;
@@ -60,7 +61,8 @@ impl Proxy for Mitmdump {
             listen_addr: SocketAddr::new(config.listen.ip(), port),
             ca_certificate: data_dir::ca_certificate(&config.data_dir),
             process,
-            _secrets: secrets,
+            policy: files.policy,
+            secrets,
         })
     }
 }
@@ -106,11 +108,47 @@ pub struct MitmdumpHandle {
     listen_addr: SocketAddr,
     ca_certificate: PathBuf,
     process: ProxyProcess,
+    /// The compiled policy that the addon watches.
+    policy: PathBuf,
     /// Serves the proxy's questions for as long as it runs.
-    _secrets: Option<SecretServer>,
+    secrets: Option<SecretServer>,
+}
+
+/// Rewrites the compiled policy, which the addon notices and loads.
+#[derive(Debug)]
+pub struct MitmdumpReloader {
+    policy: PathBuf,
+    injectors: Option<Injectors>,
+}
+
+impl Reload for MitmdumpReloader {
+    fn apply(&self, policy: &CompiledPolicy, injector: Arc<Injector>) -> Result<(), ProxyError> {
+        match &self.injectors {
+            // First, so that a rule the new policy adds is answered as soon as it is in force.
+            Some(injectors) => injectors.replace(injector),
+            None if !policy.inject.is_empty() => {
+                return Err(ProxyError::Reload(
+                    "the proxy was started without a way to ask for injected values".to_owned(),
+                ));
+            }
+            None => {}
+        }
+        let json =
+            serde_json::to_vec(policy).map_err(|error| ProxyError::Reload(error.to_string()))?;
+        replace_file(&self.policy, &json)
+    }
 }
 
 impl ProxyHandle for MitmdumpHandle {
+    type Reloader = MitmdumpReloader;
+
+    fn reloader(&self) -> MitmdumpReloader {
+        MitmdumpReloader {
+            policy: self.policy.clone(),
+            injectors: self.secrets.as_ref().map(SecretServer::injectors),
+        }
+    }
+
     fn listen_addr(&self) -> SocketAddr {
         self.listen_addr
     }

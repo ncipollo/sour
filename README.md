@@ -98,7 +98,7 @@ Use the VM, then shut it down from inside or press Ctrl-C. The VM is deleted unl
 `--save` or `--save-as <name>`.
 
 With no path, `sour run` reads the policy from `sour.toml` in the working directory. That file can
-also hold the image, and extend a shared repository for both: see [docs/config.md](docs/config.md).
+also hold the image, say which image runs start from (`[run] image`), and extend a shared repository for both: see [docs/config.md](docs/config.md).
 
 Run `sour logs summary --outcome denied` to see what was blocked. See `sour help`,
 `sour run --help` or the [reference](docs/usage.md) for everything else.

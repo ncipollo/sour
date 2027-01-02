@@ -58,15 +58,16 @@ impl Plan {
         env: &Env<'_, P, M>,
         request: &RunRequest,
     ) -> Result<Self, RunError> {
+        let image_name = resolve_image(request)?;
         doctor::require_for_run(&Context {
             runner: env.runner,
             platform: env.platform.clone(),
             data_dir: env.data_dir.clone(),
-            image: request.image.clone(),
+            image: image_name.clone(),
         })?;
         let data_dir = env.data_dir.clone().ok_or(RunError::NoHome)?;
         handle_leftovers(&Vms::new(env.runner), request.remove_leftovers)?;
-        let image = VmName::new(&request.image)?;
+        let image = VmName::new(&image_name)?;
         let save = request.save.as_ref();
         let save = save
             .map(|to| Save::prepare(&Vms::new(env.runner), to, &image))
@@ -138,6 +139,22 @@ impl Plan {
             run_id: self.run_id.clone(),
         }
     }
+}
+
+/// The image to clone: `--image`, else the config's `[run] image`, else the default. A policy file
+/// has no config to read.
+pub(super) fn resolve_image(request: &RunRequest) -> Result<String, RunError> {
+    if let Some(image) = &request.image {
+        return Ok(image.clone());
+    }
+    let configured = match &request.policy {
+        Input::Config(path) => Config::load(path)
+            .map_err(RunError::Config)?
+            .run_image()
+            .map(str::to_owned),
+        Input::File(_) => None,
+    };
+    Ok(configured.unwrap_or_else(|| doctor::DEFAULT_IMAGE.to_owned()))
 }
 
 /// Reads the secrets once, so that a missing one stops the run. A policy without inject rules

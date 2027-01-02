@@ -44,6 +44,21 @@ Paths are relative to the config. With both a `file` and settings, the settings 
 the section sets win, `packages` and `env` are added together, `scripts` run the file's first, and
 `allow` and `deny` rules for a host replace the file's rules for that host. Unknown keys are errors.
 
+## run
+
+```toml
+version = 1
+
+[run]
+image = "sour-mini"
+```
+
+`sour run` clones `--image` if given, else `[run] image`, else `sour-golden-base`. It is not the
+`image` section's `name` (what `sour image build` creates), so it can name a saved image. A missing
+image is an error naming it. It is read from your config only: `extends` does not bring it, and
+`--policy` reads no config. `--save` replaces the configured image. `sour doctor` reads `./sour.toml` the same way, and warns if
+the `image` section's own `name` is not built yet.
+
 ## extends
 
 ```toml

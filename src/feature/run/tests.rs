@@ -39,7 +39,7 @@ impl Fixture {
             request: RunRequest {
                 policy: Input::File(policy),
                 refresh: Refresh::Fetch,
-                image: "gold".to_owned(),
+                image: Some("gold".to_owned()),
                 volumes: Vec::new(),
                 headless: true,
                 clipboard: false,
@@ -541,4 +541,37 @@ async fn the_guest_is_not_asked_to_shut_down_without_need() {
         assert!(result.is_err());
         assert!(!fixture.journal.contains("shut down guest"), "{volumes:?}");
     }
+}
+
+fn request_for(policy: Input, image: Option<&str>) -> RunRequest {
+    RunRequest {
+        policy,
+        refresh: Refresh::Fetch,
+        image: image.map(str::to_owned),
+        volumes: Vec::new(),
+        headless: true,
+        clipboard: false,
+        keep_vm: false,
+        remove_leftovers: false,
+        save: None,
+    }
+}
+
+#[test]
+fn the_image_comes_from_the_flag_then_the_config_then_the_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sour.toml");
+    fs::write(&path, "version = 1\n[run]\nimage = \"sour-mini\"\n").unwrap();
+    let config = Input::Config(path);
+    let resolve = |input: &Input, image| plan::resolve_image(&request_for(input.clone(), image));
+    assert_eq!(resolve(&config, Some("flag")).unwrap(), "flag");
+    assert_eq!(resolve(&config, None).unwrap(), "sour-mini");
+    let file = Input::File(dir.path().join("policy.toml"));
+    assert_eq!(resolve(&file, None).unwrap(), "sour-golden-base");
+    let bare = dir.path().join("bare.toml");
+    fs::write(&bare, "version = 1\n").unwrap();
+    assert_eq!(
+        resolve(&Input::Config(bare), None).unwrap(),
+        "sour-golden-base"
+    );
 }

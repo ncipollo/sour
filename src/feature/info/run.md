@@ -8,7 +8,7 @@ not created until the proxy has loaded the policy.
 |---|---|---|
 | `config` | `./sour.toml` | The config whose `policy` section to use (`sour info config`). An error if no path is given and there is no `sour.toml` in the working directory. |
 | `--policy <file>` | none | A network policy file on its own, in place of a config (`sour info policy`). |
-| `--image <name>` | `sour-golden-base` | The golden image to clone. |
+| `--image <name>` | `[run] image` of the config, else `sour-golden-base` | The golden image to clone (`sour info config`). |
 | `--volume <name[:ro]>` | none | Attach a volume at `/Volumes/<name>`; repeat for more (`sour info volume`). |
 | `--headless` | off | Run without a window. |
 | `--clipboard` | off | Share the clipboard between the Mac and the VM, both ways. Needs a window, so it conflicts with `--headless`. |

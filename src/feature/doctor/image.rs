@@ -3,6 +3,7 @@ use crate::feature::doctor::CheckResult;
 use crate::feature::vm::tart::{self, VmInfo};
 
 const IMAGE: &str = "golden image";
+const BUILT: &str = "built image";
 const VMS: &str = "running VMs";
 /// Apple's license allows two running macOS VMs per Mac.
 const MACOS_VM_LIMIT: usize = 2;
@@ -15,6 +16,21 @@ pub(super) fn golden_image(runner: &dyn CommandRunner, image: &str) -> CheckResu
         }
         Ok(_) => CheckResult::fail(IMAGE, format!("{image:?} does not exist"), build),
         Err(error) => CheckResult::fail(IMAGE, error.to_string(), "fix tart first"),
+    }
+}
+
+/// The image that `sour.toml` builds. Not needed to run, so a missing one only warns.
+pub(super) fn built_image(runner: &dyn CommandRunner, image: &str) -> CheckResult {
+    match tart::list(runner) {
+        Ok(vms) if vms.iter().any(|vm| vm.is_local() && vm.name == image) => {
+            CheckResult::pass(BUILT, image)
+        }
+        Ok(_) => CheckResult::warn(
+            BUILT,
+            format!("{image:?} does not exist"),
+            "run `sour image build`",
+        ),
+        Err(error) => CheckResult::warn(BUILT, error.to_string(), "fix tart first"),
     }
 }
 
@@ -49,6 +65,16 @@ mod tests {
 
     fn listing(vms: &[String]) -> FakeRunner {
         FakeRunner::default().succeeds(LIST, &format!("[{}]", vms.join(",")))
+    }
+
+    #[test]
+    fn a_missing_built_image_only_warns() {
+        let status = |runner: &FakeRunner| built_image(runner, "gold").status;
+        assert_eq!(
+            status(&listing(&[vm("gold", "local", false)])),
+            Status::Pass
+        );
+        assert_eq!(status(&listing(&[])), Status::Warn);
     }
 
     #[test]

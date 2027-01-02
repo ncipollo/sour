@@ -8,6 +8,7 @@
 //! so that both sides use the same commit. A section with an `extends` of its own uses that instead.
 
 mod error;
+mod run_section;
 mod section;
 #[cfg(test)]
 mod tests;
@@ -23,6 +24,7 @@ use crate::feature::policy::{self, Loaded, Policy, PolicyError};
 use crate::feature::repo::{Checkout, GitRunner, Reference, Refresh, Repos};
 
 pub use error::ConfigError;
+pub use run_section::RunSettings;
 pub use section::Section;
 
 const VERSION: i64 = 1;
@@ -64,6 +66,7 @@ struct Raw {
     extends_secrets: bool,
     policy: Option<Value>,
     image: Option<Value>,
+    run: Option<Value>,
 }
 
 #[derive(Debug)]
@@ -75,6 +78,8 @@ pub struct Config {
     extends_secrets: bool,
     policy: Option<Section>,
     image: Option<Section>,
+    /// Never taken from the repository `extends` names.
+    run: RunSettings,
 }
 
 impl Config {
@@ -117,6 +122,11 @@ impl Config {
             extends_secrets: raw.extends_secrets,
             policy: section("policy", raw.policy)?,
             image: section("image", raw.image)?,
+            run: raw
+                .run
+                .map(RunSettings::parse)
+                .transpose()?
+                .unwrap_or_default(),
         })
     }
 
@@ -126,6 +136,17 @@ impl Config {
 
     pub fn policy_section(&self) -> Option<&Section> {
         self.policy.as_ref()
+    }
+
+    /// The image that `[run] image` names, for a run that is not given `--image`.
+    pub fn run_image(&self) -> Option<&str> {
+        self.run.image()
+    }
+
+    /// The name the `image` section itself gives the image it builds, if it does. A name that
+    /// comes from a file or from `extends` is not read.
+    pub fn declared_image_name(&self) -> Option<&str> {
+        self.image.as_ref()?.inline().get("name")?.as_str()
     }
 
     pub fn image_section(&self) -> Option<&Section> {

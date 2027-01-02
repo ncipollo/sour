@@ -16,7 +16,9 @@ fn toml_blocks(page: &str) -> Vec<String> {
 /// Whether a block is a `sour.toml`, which has sections for the policy and the image.
 fn is_config(block: &str) -> bool {
     let table: toml::Table = toml::from_str(block).unwrap_or_default();
-    table.contains_key("policy") || table.contains_key("image")
+    ["policy", "image", "run"]
+        .iter()
+        .any(|key| table.contains_key(*key))
 }
 
 /// A config that parses, and whose inline policy compiles.
